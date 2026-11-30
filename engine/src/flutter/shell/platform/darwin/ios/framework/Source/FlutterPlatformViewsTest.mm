@@ -3810,6 +3810,9 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
   flutter::MutatorsStack stack;
   flutter::DlMatrix finalMatrix;
 
+  // `SubmitFrame` presents the frame even when there is no Flutter view, and converts it to points
+  // using the frame's device pixel ratio.
+  embedder->PrepareFlutterView(flutter::DlISize(300, 300), [UIScreen mainScreen].scale);
   auto embeddedViewParams_1 =
       std::make_unique<flutter::EmbeddedViewParams>(finalMatrix, flutter::DlSize(300, 300), stack);
 
@@ -3817,6 +3820,8 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
   embedder->PrerollCompositeEmbeddedView(2, std::move(embeddedViewParams_1));
 
   // A frame whose encode fails is not submitted.
+  // `SubmitFrame` slices the frame's canvas for platform views even when there is no Flutter view,
+  // so the frames use a display list canvas.
   auto encode_failed_frame_submitted = std::make_shared<bool>(false);
   flutter::SurfaceFrame::FramebufferInfo framebuffer_info;
   auto mock_surface = std::make_unique<flutter::SurfaceFrame>(
@@ -3826,11 +3831,13 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
         *encode_failed_frame_submitted = true;
         return true;
       },
-      /*frame_size=*/flutter::DlISize(800, 600));
+      /*frame_size=*/flutter::DlISize(800, 600), nullptr,
+      /*display_list_fallback=*/true);
   embedder->SubmitFlutterView(flutter::kFlutterImplicitViewId, nullptr, nullptr,
                               std::move(mock_surface));
   XCTAssertFalse(*encode_failed_frame_submitted);
 
+  embedder->PrepareFlutterView(flutter::DlISize(300, 300), [UIScreen mainScreen].scale);
   auto embeddedViewParams_2 =
       std::make_unique<flutter::EmbeddedViewParams>(finalMatrix, flutter::DlSize(300, 300), stack);
   CompositeView(flutterPlatformViewsController, 2, *embeddedViewParams_2);
@@ -3845,7 +3852,8 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
         *encode_succeeded_frame_submitted = true;
         return true;
       },
-      /*frame_size=*/flutter::DlISize(800, 600));
+      /*frame_size=*/flutter::DlISize(800, 600), nullptr,
+      /*display_list_fallback=*/true);
   embedder->SubmitFlutterView(flutter::kFlutterImplicitViewId, nullptr, nullptr,
                               std::move(mock_surface_submit_true));
   XCTAssertTrue(*encode_succeeded_frame_submitted);
@@ -5499,6 +5507,42 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
     [drained fulfill];
   }];
   [self waitForExpectations:@[ drained ] timeout:30];
+}
+
+- (void)testSubmitFrameWithoutFlutterViewCompositesOnceFlutterViewIsSet {
+  FlutterEngine* engine = [self createRunningEngine];
+  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
+  FlutterPlatformViewsController* flutterPlatformViewsController =
+      [self createOverlayTestControllerWithFlutterView:nil];
+  std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
+      std::make_unique<flutter::IOSExternalViewEmbedder>(flutterPlatformViewsController,
+                                                         engine.platformView->GetIosContext());
+
+  // Submit a frame that needs an overlay while there is no Flutter view.
+  // Verify that neither the platform view nor the overlay is added to `flutterView`.
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  FlutterTouchInterceptingView* touchInterceptor = FindTouchInterceptingView(gMockPlatformView);
+  XCTAssertNotNil(touchInterceptor);
+  XCTAssertFalse([touchInterceptor isDescendantOfView:flutterView]);
+  XCTAssertNil(FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]"));
+
+  // compositeLayer: resets the interceptor's alpha to 1.
+  // Set it to a different value so we can detect whether the view was recomposited below.
+  touchInterceptor.alpha = 0.5;
+
+  // Verify that once the Flutter view is set, the next frame composites the platform view, even
+  // when its params are identical, and adds it and the overlay to the Flutter view.
+  flutterPlatformViewsController.flutterView = flutterView;
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  XCTAssertEqual(touchInterceptor.alpha, 1.0);
+  XCTAssertTrue([touchInterceptor isDescendantOfView:flutterView]);
+  XCTAssertNotNil(FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]"));
 }
 
 - (void)testFlutterPlatformViewControllerSubmitFramePreservingFrameDamage {
