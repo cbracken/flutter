@@ -30,8 +30,7 @@ class IOSExternalViewEmbedder : public ExternalViewEmbedder {
 
   // A pool of overlay layers that are reused across frames.
   //
-  // The layers are created on the platform thread. All other access is on the
-  // raster thread.
+  // Only accessed from the raster thread.
   OverlayLayerPool layer_pool_;
 
   // Whether the previous frame had any platform views in active composition
@@ -87,8 +86,8 @@ class IOSExternalViewEmbedder : public ExternalViewEmbedder {
 
   // Populate any missing overlay layers in `layer_pool_`.
   //
-  // The layers are created on the platform thread, and this blocks until they
-  // have been created. `FlutterPlatformViewsController` creates the views that
+  // The layers are created on the raster thread, without waiting on the
+  // platform thread. `FlutterPlatformViewsController` creates the views that
   // display them on the platform thread, in `presentFrame:`.
   void CreateMissingOverlays(size_t required_overlay_layers);
 

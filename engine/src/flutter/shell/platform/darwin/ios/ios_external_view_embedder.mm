@@ -9,10 +9,8 @@
 #include "flutter/flow/surface_frame.h"
 #include "flutter/flow/view_slicer.h"
 #include "flutter/fml/make_copyable.h"
-#include "flutter/fml/synchronization/count_down_latch.h"
 #include "flutter/fml/trace_event.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterPlatformViewFrame.h"
-#import "flutter/shell/platform/darwin/ios/framework/Source/FlutterView.h"
 #include "flutter/shell/platform/darwin/ios/framework/Source/overlay_layer_pool.h"
 #import "flutter/shell/platform/darwin/ios/ios_surface.h"
 #import "flutter/shell/platform/darwin/ios/platform_view_layer_conversion.h"
@@ -188,9 +186,7 @@ void IOSExternalViewEmbedder::SubmitFrame(std::unique_ptr<SurfaceFrame> backgrou
     required_overlay_layers++;
   }
 
-  // If there are not sufficient overlay layers, we must construct them on the platform
-  // thread, at least until we've refactored iOS surface creation to use IOSurfaces
-  // instead of CALayers.
+  // Add any overlay layers this frame needs that aren't already in the pool.
   CreateMissingOverlays(required_overlay_layers);
 
   for (int64_t view_id : composition_order_) {
@@ -278,21 +274,12 @@ void IOSExternalViewEmbedder::CreateMissingOverlays(size_t required_overlay_laye
   }
   size_t missing_layer_count = required_overlay_layers - layer_pool_.size();
 
-  // If the raster thread isn't merged, create layers on the platform thread and block until
-  // complete. Capturing `this` here is fine since this is effectively synchronous (we block on the
-  // latch right below).
-  FlutterPlatformViewsController* controller = platform_views_controller_;
-  auto latch = std::make_shared<fml::CountDownLatch>(1u);
-  [controller.taskRunner runNowOrPostTask:^{
-    CGFloat contents_scale = [UIScreen mainScreen].scale;
-    MTLPixelFormat pixel_format = ((FlutterView*)controller.flutterView).pixelFormat;
-    for (size_t i = 0; i < missing_layer_count; i++) {
-      layer_pool_.CreateLayer(ios_context_, contents_scale, pixel_format);
-    }
-    latch->CountDown();
-  }];
-  if (![[NSThread currentThread] isMainThread]) {
-    latch->Wait();
+  // Create the layers here on the raster thread rather than on the platform thread. Waiting on the
+  // platform thread here can deadlock, since the platform thread can itself be blocked waiting on
+  // the raster thread, for example in `Shell::OnPlatformViewDestroyed`.
+  MTLPixelFormat pixel_format = [platform_views_controller_ flutterViewPixelFormat];
+  for (size_t i = 0; i < missing_layer_count; i++) {
+    layer_pool_.CreateLayer(ios_context_, device_pixel_ratio_, pixel_format);
   }
 }
 
