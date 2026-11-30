@@ -56,15 +56,25 @@ std::shared_ptr<OverlayLayer> OverlayLayerPool::GetNextLayer() {
 void OverlayLayerPool::CreateLayer(const std::shared_ptr<IOSContext>& ios_context,
                                    CGFloat contents_scale,
                                    MTLPixelFormat pixel_format) {
+  FML_DCHECK(layers_.empty() || pixel_format == pixel_format_);
   CALayer* ca_layer = CreateOverlayCALayer(contents_scale, pixel_format);
   std::unique_ptr<IOSSurface> ios_surface = IOSSurface::Create(ios_context, ca_layer);
   std::unique_ptr<Surface> surface = ios_surface->CreateGPUSurface();
   layers_.push_back(
       std::make_shared<OverlayLayer>(ca_layer, std::move(ios_surface), std::move(surface)));
+  pixel_format_ = pixel_format;
 }
 
 void OverlayLayerPool::RecycleLayers() {
   available_layer_index_ = 0;
+}
+
+std::vector<std::shared_ptr<OverlayLayer>> OverlayLayerPool::RemoveAllLayers() {
+  std::vector<std::shared_ptr<OverlayLayer>> results = std::move(layers_);
+  layers_.clear();
+  available_layer_index_ = 0;
+  pixel_format_ = MTLPixelFormatInvalid;
+  return results;
 }
 
 std::vector<std::shared_ptr<OverlayLayer>> OverlayLayerPool::RemoveUnusedLayers() {
@@ -86,6 +96,10 @@ std::vector<std::shared_ptr<OverlayLayer>> OverlayLayerPool::RemoveUnusedLayers(
 
 size_t OverlayLayerPool::size() const {
   return layers_.size();
+}
+
+MTLPixelFormat OverlayLayerPool::pixel_format() const {
+  return pixel_format_;
 }
 
 }  // namespace flutter

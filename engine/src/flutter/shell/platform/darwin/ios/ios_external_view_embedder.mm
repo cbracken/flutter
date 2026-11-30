@@ -5,6 +5,8 @@
 #import "flutter/shell/platform/darwin/ios/ios_external_view_embedder.h"
 #include "fml/task_runner.h"
 
+#include <iterator>
+
 #include "flutter/common/constants.h"
 #include "flutter/flow/surface_frame.h"
 #include "flutter/flow/view_slicer.h"
@@ -185,8 +187,19 @@ void IOSExternalViewEmbedder::SubmitFrame(std::unique_ptr<SurfaceFrame> backgrou
     required_overlay_layers++;
   }
 
+  // Drop the pooled overlay layers if the Flutter view's pixel format differs from theirs, for
+  // example after the Flutter view moves to a screen with different wide gamut support.
+  // `CreateMissingOverlays` then creates new layers in the Flutter view's pixel format.
+  // Keep the layers when there is no Flutter view, since there is no pixel format to match.
+  MTLPixelFormat pixel_format = [controller flutterViewPixelFormat];
+  std::vector<std::shared_ptr<OverlayLayer>> stale_layers;
+  if (pixel_format != MTLPixelFormatInvalid && layer_pool_.size() > 0 &&
+      layer_pool_.pixel_format() != pixel_format) {
+    stale_layers = layer_pool_.RemoveAllLayers();
+  }
+
   // Add any overlay layers this frame needs that aren't already in the pool.
-  CreateMissingOverlays(required_overlay_layers);
+  CreateMissingOverlays(required_overlay_layers, pixel_format);
 
   for (int64_t view_id : composition_order_) {
     std::unordered_map<int64_t, DlRect>::const_iterator overlay = overlay_layers.find(view_id);
@@ -236,6 +249,11 @@ void IOSExternalViewEmbedder::SubmitFrame(std::unique_ptr<SurfaceFrame> backgrou
   std::vector<std::shared_ptr<OverlayLayer>> unused_layers = layer_pool_.RemoveUnusedLayers();
   layer_pool_.RecycleLayers();
 
+  // The layers dropped because of a pixel format change are also unused, and their views need to be
+  // removed.
+  unused_layers.insert(unused_layers.end(), std::make_move_iterator(stale_layers.begin()),
+                       std::make_move_iterator(stale_layers.end()));
+
   NSMutableArray<CALayer*>* unused_overlay_layers =
       [NSMutableArray arrayWithCapacity:unused_layers.size()];
   for (const std::shared_ptr<OverlayLayer>& layer : unused_layers) {
@@ -265,7 +283,8 @@ void IOSExternalViewEmbedder::SubmitFrame(std::unique_ptr<SurfaceFrame> backgrou
   }];
 }
 
-void IOSExternalViewEmbedder::CreateMissingOverlays(size_t required_overlay_layers) {
+void IOSExternalViewEmbedder::CreateMissingOverlays(size_t required_overlay_layers,
+                                                    MTLPixelFormat pixel_format) {
   TRACE_EVENT0("flutter", "PlatformViewsController::CreateMissingLayers");
 
   if (required_overlay_layers <= layer_pool_.size()) {
@@ -273,10 +292,16 @@ void IOSExternalViewEmbedder::CreateMissingOverlays(size_t required_overlay_laye
   }
   size_t missing_layer_count = required_overlay_layers - layer_pool_.size();
 
+  // When there is no Flutter view, match the pool's existing layers, or use the default pixel
+  // format. `SubmitFrame` recreates the layers if the Flutter view's pixel format turns out to
+  // differ.
+  if (pixel_format == MTLPixelFormatInvalid) {
+    pixel_format = layer_pool_.size() > 0 ? layer_pool_.pixel_format() : MTLPixelFormatBGRA8Unorm;
+  }
+
   // Create the layers here on the raster thread rather than on the platform thread. Waiting on the
   // platform thread here can deadlock, since the platform thread can itself be blocked waiting on
   // the raster thread, for example in `Shell::OnPlatformViewDestroyed`.
-  MTLPixelFormat pixel_format = [platform_views_controller_ flutterViewPixelFormat];
   for (size_t i = 0; i < missing_layer_count; i++) {
     layer_pool_.CreateLayer(ios_context_, device_pixel_ratio_, pixel_format);
   }

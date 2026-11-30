@@ -38,8 +38,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// The pixel format of `flutterView`'s Metal layer.
 ///
-/// Returns `MTLPixelFormatBGRA8Unorm` if there is no Flutter view, or its layer isn't a Metal
-/// layer.
+/// Returns `MTLPixelFormatInvalid` if there is no Flutter view, and `MTLPixelFormatBGRA8Unorm` if
+/// its layer isn't a Metal layer.
 ///
 /// `IOSExternalViewEmbedder` creates overlay layers with this pixel format, so that they match the
 /// Flutter view. This may be called on any thread.

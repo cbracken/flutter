@@ -5131,6 +5131,13 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
   auto unused_layers = pool.RemoveUnusedLayers();
   XCTAssertEqual(unused_layers.size(), 2u);
   XCTAssertEqual(pool.size(), 1u);
+  XCTAssertEqual(pool.pixel_format(), MTLPixelFormatBGRA8Unorm);
+
+  // Remove all layers, including the one `RemoveUnusedLayers` keeps.
+  auto all_layers = pool.RemoveAllLayers();
+  XCTAssertEqual(all_layers.size(), 1u);
+  XCTAssertEqual(pool.size(), 0u);
+  XCTAssertEqual(pool.pixel_format(), MTLPixelFormatInvalid);
 }
 
 #pragma mark - Overlay views
@@ -5391,8 +5398,8 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
   FlutterPlatformViewsController* flutterPlatformViewsController =
       CreateTestPlatformViewsController(self.name);
 
-  // Verify that the pixel format is BGRA8Unorm when there is no Flutter view.
-  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatBGRA8Unorm);
+  // Verify that the pixel format is invalid when there is no Flutter view.
+  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatInvalid);
 
   // Verify that the pixel format is BGRA8Unorm when the Flutter view's layer isn't a Metal layer.
   UIView* plainView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 500, 500)];
@@ -5406,9 +5413,9 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
   flutterPlatformViewsController.flutterView = flutterView;
   XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatBGRA10_XR);
 
-  // Verify that the pixel format is BGRA8Unorm again once the Flutter view is cleared.
+  // Verify that the pixel format is invalid again once the Flutter view is cleared.
   flutterPlatformViewsController.flutterView = nil;
-  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatBGRA8Unorm);
+  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatInvalid);
 }
 
 // The raster thread must not wait on the platform thread to create overlay layers. The platform
@@ -5507,6 +5514,112 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
     [drained fulfill];
   }];
   [self waitForExpectations:@[ drained ] timeout:30];
+}
+
+- (void)testOverlayLayersAreRecreatedWhenFlutterViewPixelFormatChanges {
+  FlutterEngine* engine = [self createRunningEngine];
+  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
+  FlutterPlatformViewsController* flutterPlatformViewsController =
+      [self createOverlayTestControllerWithFlutterView:flutterView];
+  std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
+      std::make_unique<flutter::IOSExternalViewEmbedder>(flutterPlatformViewsController,
+                                                         engine.platformView->GetIosContext());
+
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  UIView* clippingView = FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]");
+  CAMetalLayer* overlayLayer = (CAMetalLayer*)OverlayLayerForClippingView(clippingView);
+  XCTAssertNotNil(overlayLayer);
+  XCTAssertEqual(overlayLayer.pixelFormat, MTLPixelFormatBGRA8Unorm);
+
+  // Change the Flutter view's pixel format, as `FlutterView` does when it moves to a screen with
+  // different wide gamut support. The simulator doesn't support IOSurface-backed XR10 textures, so
+  // use `MTLPixelFormatRGBA16Float` rather than `MTLPixelFormatBGRA10_XR`.
+  // Verify that the next frame displays a new overlay layer in the new pixel format, and that the
+  // old layer and its views are removed.
+  ((CAMetalLayer*)flutterView.layer).pixelFormat = MTLPixelFormatRGBA16Float;
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  UIView* newClippingView = FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]");
+  CAMetalLayer* newOverlayLayer = (CAMetalLayer*)OverlayLayerForClippingView(newClippingView);
+  XCTAssertNotNil(newOverlayLayer);
+  XCTAssertNotEqual(newOverlayLayer, overlayLayer);
+  XCTAssertEqual(newOverlayLayer.pixelFormat, MTLPixelFormatRGBA16Float);
+  XCTAssertNil(overlayLayer.superlayer);
+  XCTAssertNil(clippingView.superview);
+}
+
+- (void)testOverlayLayersAreKeptWhenThereIsNoFlutterView {
+  FlutterEngine* engine = [self createRunningEngine];
+  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
+  ((CAMetalLayer*)flutterView.layer).pixelFormat = MTLPixelFormatRGBA16Float;
+  FlutterPlatformViewsController* flutterPlatformViewsController =
+      [self createOverlayTestControllerWithFlutterView:flutterView];
+  std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
+      std::make_unique<flutter::IOSExternalViewEmbedder>(flutterPlatformViewsController,
+                                                         engine.platformView->GetIosContext());
+
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  CAMetalLayer* overlayLayer = (CAMetalLayer*)OverlayLayerForClippingView(
+      FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]"));
+  XCTAssertNotNil(overlayLayer);
+
+  // Clear the Flutter view and submit another frame, then set the Flutter view again.
+  // Verify that the overlay layer isn't recreated, since there was no pixel format to match while
+  // there was no Flutter view.
+  flutterPlatformViewsController.flutterView = nil;
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  flutterPlatformViewsController.flutterView = flutterView;
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  XCTAssertEqual(OverlayLayerForClippingView(
+                     FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]")),
+                 overlayLayer);
+  XCTAssertEqual(overlayLayer.pixelFormat, MTLPixelFormatRGBA16Float);
+}
+
+- (void)testOverlayContentsScaleFollowsDevicePixelRatio {
+  FlutterEngine* engine = [self createRunningEngine];
+  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
+  FlutterPlatformViewsController* flutterPlatformViewsController =
+      [self createOverlayTestControllerWithFlutterView:flutterView];
+  std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
+      std::make_unique<flutter::IOSExternalViewEmbedder>(flutterPlatformViewsController,
+                                                         engine.platformView->GetIosContext());
+
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:2.0
+                          paintOverlay:YES];
+  CALayer* overlayLayer = OverlayLayerForClippingView(
+      FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]"));
+  XCTAssertNotNil(overlayLayer);
+  XCTAssertEqual(overlayLayer.contentsScale, 2.0);
+
+  // Verify that when the device pixel ratio changes, the same overlay layer is displayed at the new
+  // scale, without animating.
+  [self submitOverlayFrameWithEmbedder:embedder.get()
+                           flutterView:flutterView
+                      devicePixelRatio:3.0
+                          paintOverlay:YES];
+  XCTAssertEqual(OverlayLayerForClippingView(
+                     FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]")),
+                 overlayLayer);
+  XCTAssertEqual(overlayLayer.contentsScale, 3.0);
+  XCTAssertEqual(overlayLayer.rasterizationScale, 3.0);
+  XCTAssertNil(overlayLayer.animationKeys);
 }
 
 - (void)testSubmitFrameWithoutFlutterViewCompositesOnceFlutterViewIsSet {
