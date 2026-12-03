@@ -846,6 +846,3 @@ static BOOL AreAllCornersSame(FlutterPlatformViewCornerRadii radii) {
   return YES;
 }
 @end
-
-@implementation PendingRRectClip
-@end
