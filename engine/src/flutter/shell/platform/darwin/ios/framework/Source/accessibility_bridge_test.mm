@@ -11,10 +11,10 @@
 #import "flutter/fml/thread.h"
 #import "flutter/shell/platform/darwin/common/framework/Headers/FlutterBinaryMessenger.h"
 #import "flutter/shell/platform/darwin/common/framework/Headers/FlutterMacros.h"
+#import "flutter/shell/platform/darwin/ios/InternalFlutterSwift/InternalFlutterSwift.h"
 #import "flutter/shell/platform/darwin/ios/framework/Headers/FlutterPlatformViews.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterFMLTaskRunner+FML.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterFMLTaskRunner.h"
-#import "flutter/shell/platform/darwin/ios/framework/Source/FlutterPlatformViewsController.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterPlatformViews_Internal.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterSemanticsScrollView.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterViewController_Internal.h"
@@ -622,8 +622,10 @@ void UpdateRootSemantics(flutter::AccessibilityBridge* bridge, std::string label
 
     FlutterPlatformViewsController* flutterPlatformViewsController =
         [[FlutterPlatformViewsController alloc] init];
-    flutterPlatformViewsController.taskRunner =
-        [[FlutterFMLTaskRunner alloc] initWithTaskRunner:thread_task_runner];
+    // The platform views controller must run on the main thread, as it does in production.
+    fml::MessageLoop::EnsureInitializedForCurrentThread();
+    flutterPlatformViewsController.taskRunner = [[FlutterFMLTaskRunner alloc]
+        initWithTaskRunner:fml::MessageLoop::GetCurrent().GetTaskRunner()];
     auto platform_view = std::make_unique<flutter::PlatformViewIOS>(
         /*delegate=*/mock_delegate,
         /*platform_views_controller=*/flutterPlatformViewsController,
@@ -646,7 +648,8 @@ void UpdateRootSemantics(flutter::AccessibilityBridge* bridge, std::string label
         onMethodCall:[FlutterMethodCall methodCallWithMethodName:@"create"
                                                        arguments:@{
                                                          @"id" : @2,
-                                                         @"viewType" : @"MockFlutterPlatformView"
+                                                         @"viewType" : @"MockFlutterPlatformView",
+                                                         @"gestureBlockingPolicy" : @"eager"
                                                        }]
               result:result];
 
@@ -684,8 +687,10 @@ void UpdateRootSemantics(flutter::AccessibilityBridge* bridge, std::string label
 
     FlutterPlatformViewsController* flutterPlatformViewsController =
         [[FlutterPlatformViewsController alloc] init];
-    flutterPlatformViewsController.taskRunner =
-        [[FlutterFMLTaskRunner alloc] initWithTaskRunner:thread_task_runner];
+    // The platform views controller must run on the main thread, as it does in production.
+    fml::MessageLoop::EnsureInitializedForCurrentThread();
+    flutterPlatformViewsController.taskRunner = [[FlutterFMLTaskRunner alloc]
+        initWithTaskRunner:fml::MessageLoop::GetCurrent().GetTaskRunner()];
     auto platform_view = std::make_unique<flutter::PlatformViewIOS>(
         /*delegate=*/mock_delegate,
         /*platform_views_controller=*/flutterPlatformViewsController,
@@ -703,7 +708,8 @@ void UpdateRootSemantics(flutter::AccessibilityBridge* bridge, std::string label
         onMethodCall:[FlutterMethodCall methodCallWithMethodName:@"create"
                                                        arguments:@{
                                                          @"id" : @2,
-                                                         @"viewType" : @"MockFlutterPlatformView"
+                                                         @"viewType" : @"MockFlutterPlatformView",
+                                                         @"gestureBlockingPolicy" : @"eager"
                                                        }]
               result:result];
 

@@ -62,6 +62,16 @@ source_set("InternalFlutterSwift") {
     "//flutter/shell/platform/darwin/ios/framework",  # For module.modulemap
   ]
   bridge_header = "InternalFlutterSwift-Bridging-Header.h"
+
+  # When Swift APIs use types from the framework's public headers, the generated
+  # header imports the `Flutter` module.
+  #
+  # The engine's Obj-C code is compiled without modules, so we import the
+  # umbrella header instead.
+  swiftflags = [
+    "--objc-module-header",
+    "Flutter=flutter/shell/platform/darwin/ios/framework/Headers/Flutter.h",
+  ]
   sources = [
     "framework/Source/AccessibilityFeatures.swift",
     "framework/Source/ConnectionCollection.swift",
@@ -69,6 +79,7 @@ source_set("InternalFlutterSwift") {
     "framework/Source/KeyboardInsetManager.swift",
     "framework/Source/LaunchEngine.swift",
     "framework/Source/PlatformViewCompositor.swift",
+    "framework/Source/PlatformViewsController.swift",
     "framework/Source/SplashScreenManager.swift",
     "framework/Source/TranslateViewController.swift",
     "framework/Source/UIPressProxy.swift",
@@ -77,8 +88,10 @@ source_set("InternalFlutterSwift") {
   public = _flutter_framework_headers + framework_common_headers + [
              # Imported by the bridging header. These are defined in
              # :flutter_framework_source.
+             "framework/Source/FlutterPlatformViewFrame.h",
              "framework/Source/FlutterPlatformViewLayer.h",
              "framework/Source/FlutterPlatformViews_Internal.h",
+             "framework/Source/FlutterView.h",
              "framework/Source/FlutterViewResponder.h",
            ]
 }
@@ -129,8 +142,6 @@ source_set("flutter_framework_source") {
     "framework/Source/FlutterPlatformViewLayer.h",
     "framework/Source/FlutterPlatformViewLayer.m",
     "framework/Source/FlutterPlatformViews.mm",
-    "framework/Source/FlutterPlatformViewsController.h",
-    "framework/Source/FlutterPlatformViewsController.mm",
     "framework/Source/FlutterPlatformViews_Internal.h",
     "framework/Source/FlutterPluginAppLifeCycleDelegate.mm",
     "framework/Source/FlutterRestorationPlugin.h",
