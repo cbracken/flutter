@@ -14,6 +14,8 @@
 #include "flutter/shell/platform/darwin/ios/framework/Source/overlay_layer_pool.h"
 #import "flutter/shell/platform/darwin/ios/ios_context.h"
 
+@class FlutterPlatformViewsController;
+
 namespace flutter {
 
 class IOSExternalViewEmbedder : public ExternalViewEmbedder {
