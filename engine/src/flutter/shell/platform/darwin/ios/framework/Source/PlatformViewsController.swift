@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 import InternalFlutterSwiftCommon
-import Metal
 import UIKit
 
 /// Manages the platform views embedded in a Flutter view.
@@ -13,8 +12,7 @@ import UIKit
 /// platform views and the overlay views that display Flutter content above them to the Flutter view,
 /// and orders them by the frame's composition order.
 ///
-/// This class is main-actor isolated. `IOSExternalViewEmbedder` also reads `taskRunner` and calls
-/// `flutterViewPixelFormat()` on the raster thread; both are nonisolated.
+/// This class is main-actor isolated.
 @MainActor
 @objc(FlutterPlatformViewsController)
 final class PlatformViewsController: NSObject {
@@ -50,12 +48,6 @@ final class PlatformViewsController: NSObject {
     }
   }
 
-  /// The task runner used to post rendering tasks to the platform thread.
-  ///
-  /// `FlutterEngine` sets this once, when it creates its shell. `IOSExternalViewEmbedder` reads it
-  /// on the raster thread to post frames to the platform thread.
-  @objc nonisolated(unsafe) var taskRunner: TaskRunner?
-
   /// The flutter view controller.
   @objc weak var flutterViewController: (UIViewController & FlutterViewResponder)?
 
@@ -90,11 +82,6 @@ final class PlatformViewsController: NSObject {
 
   private weak var _flutterView: UIView?
 
-  /// The layer of `flutterView`, which may be read on any thread. See `flutterViewPixelFormat()`.
-  ///
-  /// Weak references are safe to read concurrently with writes.
-  private nonisolated(unsafe) weak var flutterViewLayer: CALayer?
-
   @objc override init() {
     super.init()
   }
@@ -114,7 +101,6 @@ final class PlatformViewsController: NSObject {
         return
       }
       _flutterView = newValue
-      flutterViewLayer = newValue?.layer
 
       // Clear the platform views' last composited layers so that they are recomposited in the next
       // frame that includes them.
@@ -123,17 +109,6 @@ final class PlatformViewsController: NSObject {
         info.lastCompositedLayer = nil
       }
     }
-  }
-
-  /// The pixel format of `flutterView`'s Metal layer.
-  ///
-  /// Returns `MTLPixelFormatBGRA8Unorm` if there is no Flutter view, or its layer isn't a Metal
-  /// layer.
-  ///
-  /// `IOSExternalViewEmbedder` creates overlay layers with this pixel format, so that they match the
-  /// Flutter view. This may be called on any thread.
-  @objc nonisolated func flutterViewPixelFormat() -> MTLPixelFormat {
-    (flutterViewLayer as? CAMetalLayer)?.pixelFormat ?? .bgra8Unorm
   }
 
   // MARK: - Method channel
@@ -381,21 +356,17 @@ final class PlatformViewsController: NSObject {
   /// raster thread and is cleared in `IOSExternalViewEmbedder::PrepareFlutterView` at the start of
   /// the next frame.
   @objc func reset() {
-    // `platformViews` must only be modified on the platform thread.
-    taskRunner?.runNowOrPostTask { [self] in
-      MainActor.assumeIsolated {
-        for info in platformViews.values {
-          info.rootView.removeFromSuperview()
-        }
-        platformViews.removeAll()
-        previousCompositionOrderIds.removeAll()
-
-        // Discard any pending disposals, since their views were removed above.
-        // If we don't do this, `present(_:)` would incorrectly dispose a view created with the same
-        // ID after the hot restart.
-        viewsToDispose.removeAll()
-      }
+    assert(Thread.isMainThread)
+    for info in platformViews.values {
+      info.rootView.removeFromSuperview()
     }
+    platformViews.removeAll()
+    previousCompositionOrderIds.removeAll()
+
+    // Discard any pending disposals, since their views were removed above.
+    // If we don't do this, `present(_:)` would incorrectly dispose a view created with the same ID
+    // after the hot restart.
+    viewsToDispose.removeAll()
   }
 
   // MARK: - Frames
@@ -419,13 +390,13 @@ final class PlatformViewsController: NSObject {
   /// to the view hierarchy. Setting `flutterView` clears the platform views' last composited layers,
   /// so the next frame composites all of them.
   @objc(presentFrame:)
-  func present(_ frame: FlutterPlatformViewFrame) {
+  func present(_ frame: PlatformViewFrame) {
     Tracing.withTrace("PlatformViewsController::PerformSubmit") {
       presentWithoutTracing(frame)
     }
   }
 
-  private func presentWithoutTracing(_ frame: FlutterPlatformViewFrame) {
+  private func presentWithoutTracing(_ frame: PlatformViewFrame) {
     assert(Thread.isMainThread)
 
     let compositionOrder = frame.layers.map { $0.viewId }
@@ -435,7 +406,7 @@ final class PlatformViewsController: NSObject {
     // Configure Flutter overlay views.
     var overlayId: Int64 = 0
     for layer in frame.layers {
-      guard let overlay = frame.overlays[NSNumber(value: layer.viewId)] else {
+      guard let overlay = frame.overlays[layer.viewId] else {
         continue
       }
       updateOverlay(
@@ -498,7 +469,7 @@ final class PlatformViewsController: NSObject {
   /// This method divides by `devicePixelRatio` to convert the overlay's rect from physical pixels to
   /// points.
   private func updateOverlay(
-    _ overlay: FlutterPlatformViewOverlay, viewId: Int64, overlayId: Int64,
+    _ overlay: PlatformViewOverlay, viewId: Int64, overlayId: Int64,
     devicePixelRatio: CGFloat
   ) {
     let views: OverlayViews
@@ -551,7 +522,7 @@ final class PlatformViewsController: NSObject {
   /// Appends the overlay views and platform views to the Flutter view, and sets their z order based
   /// on the composition order.
   private func bringOverlaysIntoView(
-    _ overlays: [NSNumber: FlutterPlatformViewOverlay], compositionOrder: [Int64]
+    _ overlays: [Int64: PlatformViewOverlay], compositionOrder: [Int64]
   ) {
     guard let flutterView else {
       return
@@ -564,7 +535,7 @@ final class PlatformViewsController: NSObject {
         desiredPlatformSubviews.append(platformViewRoot)
       }
 
-      if let overlay = overlays[NSNumber(value: platformViewId)],
+      if let overlay = overlays[platformViewId],
         let overlayClippingView = overlayViews[overlay.layer]?.clippingView
       {
         desiredPlatformSubviews.append(overlayClippingView)
