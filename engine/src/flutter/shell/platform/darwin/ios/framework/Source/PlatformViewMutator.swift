@@ -18,11 +18,16 @@ final class PlatformViewMutator {
 
   /// A rounded rect backdrop clip, which applies to the next backdrop filter.
   private struct PendingRoundedRectClip {
-    var topLeftRadius: CGFloat
-    var topRightRadius: CGFloat
-    var bottomRightRadius: CGFloat
-    var bottomLeftRadius: CGFloat
-    var isRoundedSuperellipse: Bool
+    /// The corner radius to give the backdrop filter.
+    ///
+    /// Backdrop filters only support one corner radius, so this is the top left corner's.
+    let cornerRadius: CGFloat
+    let isRoundedSuperellipse: Bool
+
+    init(radii: FlutterPlatformViewCornerRadii, isRoundedSuperellipse: Bool) {
+      cornerRadius = radii.topLeft.width
+      self.isRoundedSuperellipse = isRoundedSuperellipse
+    }
   }
 
   private let maskViewPool = ClippingMaskViewPool(
@@ -99,7 +104,7 @@ final class PlatformViewMutator {
   /// This method divides by `devicePixelRatio` to convert the transforms and the backdrop filter
   /// rect from physical pixels to points.
   private func applyMutations(
-    _ mutations: [PlatformViewMutationInfo],
+    _ mutations: [PlatformViewMutation],
     to embeddedView: UIView,
     flutterView: UIView,
     devicePixelRatio: CGFloat
@@ -129,27 +134,23 @@ final class PlatformViewMutator {
       clipView.mask = nil
     }
     for mutation in mutations {
-      switch mutation.type {
-      case .transform:
-        transformMatrix = CATransform3DConcat(mutation.transform, transformMatrix)
-      case .clipRect:
-        maskView().clipRect(mutation.rect, matrix: transformMatrix)
-      case .clipRoundedRect, .clipRoundedSuperellipse:
-        maskView().clipRRect(mutation.rect, radii: mutation.cornerRadii, matrix: transformMatrix)
-      case .clipPath:
-        guard let path = mutation.path else {
-          assertionFailure("Clip path mutations must have a path.")
-          break
-        }
+      switch mutation {
+      case .transform(let transform):
+        transformMatrix = CATransform3DConcat(transform, transformMatrix)
+      case .clipRect(let rect):
+        maskView().clipRect(rect, matrix: transformMatrix)
+      case .clipRoundedRect(let rect, let radii), .clipRoundedSuperellipse(let rect, let radii):
+        maskView().clipRRect(rect, radii: radii, matrix: transformMatrix)
+      case .clipPath(let path):
         maskView().clipPath(path, matrix: transformMatrix)
-      case .opacity:
-        embeddedView.alpha = mutation.opacity * embeddedView.alpha
-      case .backdropFilter:
+      case .opacity(let opacity):
+        embeddedView.alpha = opacity * embeddedView.alpha
+      case .backdropFilter(let rect, let blurSigmaX, _):
         guard canApplyBlurBackdrop else {
           break
         }
         // `filterRect` is in global coordinates. We need to convert to local space.
-        let filterRect = mutation.rect.applying(
+        let filterRect = rect.applying(
           CGAffineTransform(scaleX: 1 / devicePixelRatio, y: 1 / devicePixelRatio))
         // `filterRect` represents the rect that should be filtered inside the `flutterView`.
         // The `PlatformViewFilter` needs the frame inside the `clipView` that needs to be
@@ -163,7 +164,7 @@ final class PlatformViewMutator {
         // sigma_x and sigma_y equal to each other. DlBlurImageFilter's Tile Mode
         // is not supported in Quartz's gaussianBlur CAFilter, so it is not used
         // to blur the PlatformView.
-        let blurRadius = mutation.blurSigmaX
+        let blurRadius = blurSigmaX
         let visualEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
         // The visual effect shouldn't swallow touches.
         // See: https://github.com/flutter/flutter/issues/191203
@@ -173,7 +174,7 @@ final class PlatformViewMutator {
         // If there are multiple clips, this uses the innermost to decide whether it's a rounded
         // superellipse. The assumption is that the innermost is the tightest.
         let innermostClip = pendingClipRRects.last
-        let cornerRadius = innermostClip?.topLeftRadius ?? 0
+        let cornerRadius = innermostClip?.cornerRadius ?? 0
         let isRoundedSuperellipse = innermostClip?.isRoundedSuperellipse ?? false
         pendingClipRRects.removeAll()
         visualEffectView.layer.cornerRadius = cornerRadius
@@ -195,15 +196,10 @@ final class PlatformViewMutator {
         // The frame already handles cropping into the rect so this can
         // no-op
         break
-      case .backdropClipRoundedRect, .backdropClipRoundedSuperellipse:
-        let radii = mutation.cornerRadii
-        pendingClipRRects.append(
-          PendingRoundedRectClip(
-            topLeftRadius: radii.topLeft.width,
-            topRightRadius: radii.topRight.width,
-            bottomRightRadius: radii.bottomRight.width,
-            bottomLeftRadius: radii.bottomLeft.width,
-            isRoundedSuperellipse: mutation.type == .backdropClipRoundedSuperellipse))
+      case .backdropClipRoundedRect(_, let radii):
+        pendingClipRRects.append(PendingRoundedRectClip(radii: radii, isRoundedSuperellipse: false))
+      case .backdropClipRoundedSuperellipse(_, let radii):
+        pendingClipRRects.append(PendingRoundedRectClip(radii: radii, isRoundedSuperellipse: true))
       case .backdropClipPath:
         // TODO(https://github.com/flutter/flutter/issues/179127)
         break

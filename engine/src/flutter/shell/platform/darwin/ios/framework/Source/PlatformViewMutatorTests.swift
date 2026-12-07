@@ -18,48 +18,48 @@ private final class FakePlatformView: NSObject, FlutterPlatformView {
 
 /// Creates the mutations that the tests apply.
 private enum Mutation {
-  static func opacity(_ opacity: Double) -> PlatformViewMutationInfo {
-    .mutation(withOpacity: opacity)
+  static func opacity(_ opacity: Double) -> PlatformViewMutation {
+    .opacity(opacity)
   }
 
-  static func clipRect(_ rect: CGRect) -> PlatformViewMutationInfo {
-    .mutation(withClipRect: rect)
+  static func clipRect(_ rect: CGRect) -> PlatformViewMutation {
+    .clipRect(rect)
   }
 
-  static func clipRoundedRect(_ rect: CGRect, radius: CGFloat) -> PlatformViewMutationInfo {
-    .mutation(withClipRoundedRect: rect, radii: cornerRadii(radius))
+  static func clipRoundedRect(_ rect: CGRect, radius: CGFloat) -> PlatformViewMutation {
+    .clipRoundedRect(rect, radii: cornerRadii(radius))
   }
 
-  static func clipPath(_ path: CGPath) -> PlatformViewMutationInfo {
-    .mutation(withClipPath: path)
+  static func clipPath(_ path: CGPath) -> PlatformViewMutation {
+    .clipPath(path)
   }
 
-  static func transform(_ transform: CATransform3D) -> PlatformViewMutationInfo {
-    .mutation(withTransform: transform)
+  static func transform(_ transform: CATransform3D) -> PlatformViewMutation {
+    .transform(transform)
   }
 
   static func backdropFilter(_ rect: CGRect, blurSigmaX: Double, blurSigmaY: Double)
-    -> PlatformViewMutationInfo
+    -> PlatformViewMutation
   {
-    .mutation(withBackdropFilterRect: rect, blurSigmaX: blurSigmaX, blurSigmaY: blurSigmaY)
+    .backdropFilter(rect: rect, blurSigmaX: blurSigmaX, blurSigmaY: blurSigmaY)
   }
 
-  static func backdropClipRect(_ rect: CGRect) -> PlatformViewMutationInfo {
-    .mutation(withBackdropClipRect: rect)
+  static func backdropClipRect(_ rect: CGRect) -> PlatformViewMutation {
+    .backdropClipRect(rect)
   }
 
-  static func backdropClipRoundedRect(_ rect: CGRect, radius: CGFloat) -> PlatformViewMutationInfo {
-    .mutation(withBackdropClipRoundedRect: rect, radii: cornerRadii(radius))
+  static func backdropClipRoundedRect(_ rect: CGRect, radius: CGFloat) -> PlatformViewMutation {
+    .backdropClipRoundedRect(rect, radii: cornerRadii(radius))
   }
 
   static func backdropClipRoundedSuperellipse(_ rect: CGRect, radius: CGFloat)
-    -> PlatformViewMutationInfo
+    -> PlatformViewMutation
   {
-    .mutation(withBackdropClipRoundedSuperellipse: rect, radii: cornerRadii(radius))
+    .backdropClipRoundedSuperellipse(rect, radii: cornerRadii(radius))
   }
 
-  static func backdropClipPath(_ path: CGPath) -> PlatformViewMutationInfo {
-    .mutation(withBackdropClipPath: path)
+  static func backdropClipPath(_ path: CGPath) -> PlatformViewMutation {
+    .backdropClipPath(path)
   }
 
   private static func cornerRadii(_ radius: CGFloat) -> FlutterPlatformViewCornerRadii {
@@ -143,7 +143,7 @@ private func breakPlatformViewFilter() -> Bool {
   private let boundingRect = CGRect(x: 20, y: 30, width: 80, height: 60)
 
   /// The layer tree always starts the mutations with a scale by the device pixel ratio.
-  private var screenScale: PlatformViewMutationInfo {
+  private var screenScale: PlatformViewMutation {
     Mutation.transform(CATransform3DMakeScale(devicePixelRatio, devicePixelRatio, 1))
   }
 
@@ -158,7 +158,7 @@ private func breakPlatformViewFilter() -> Bool {
   }
 
   /// Applies a layer with `mutations` to `views`.
-  private func apply(_ mutations: [PlatformViewMutationInfo], attached: Bool = true) {
+  private func apply(_ mutations: [PlatformViewMutation], attached: Bool = true) {
     let layer = PlatformViewLayer(
       viewId: 0, boundingRect: boundingRect, size: boundingRect.size, mutations: mutations)
     mutator.apply(

@@ -106,8 +106,14 @@ FLUTTER_ASSERT_ARC
 
   XCTAssertEqual(layer.mutations.count, 1u);
   FlutterPlatformViewMutationInfo* mutation = layer.mutations[0];
-  XCTAssertEqual(mutation.type, FlutterPlatformViewMutationInfoTypeClipPath);
-  XCTAssertTrue(CGRectEqualToRect(CGPathGetBoundingBox(mutation.path), CGRectMake(10, 20, 50, 60)));
+  CGPathRef path = mutation.path;
+  if (path == nil) {
+    XCTFail(@"The mutation has no path.");
+    return;
+  }
+  // Verify that it's a clip path mutation rather than a backdrop clip path mutation.
+  XCTAssertEqualObjects(mutation, [FlutterPlatformViewMutationInfo mutationWithClipPath:path]);
+  XCTAssertTrue(CGRectEqualToRect(CGPathGetBoundingBox(path), CGRectMake(10, 20, 50, 60)));
 }
 
 - (void)testBackdropMutatorsFollowTheMutatorsFromPreroll {
