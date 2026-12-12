@@ -85,7 +85,7 @@ final class ClippingMaskView: UIView {
   /// The device pixel ratio is the number of physical pixels per point. See
   /// https://developer.apple.com/documentation/uikit/uiscreen/1617836-scale for information about
   /// screen scale, which is the device pixel ratio of a screen.
-  fileprivate var reverseDevicePixelRatio: CATransform3D
+  private var reverseDevicePixelRatio: CATransform3D
 
   /// The clips, in points.
   private var clips: ClippingMask
@@ -111,8 +111,10 @@ final class ClippingMaskView: UIView {
     fatalError("init(coder:) is not supported")
   }
 
-  /// Removes all clips.
-  func reset() {
+  /// Removes all clips, and sets the frame and the device pixel ratio that clips are converted with.
+  func reset(frame: CGRect, devicePixelRatio: CGFloat) {
+    self.frame = frame
+    reverseDevicePixelRatio = Self.reverseTransform(forDevicePixelRatio: devicePixelRatio)
     clips = ClippingMask(bounds: bounds)
     shapeLayer.path = nil
     setNeedsDisplay()
@@ -237,7 +239,7 @@ final class ClippingMaskView: UIView {
       tx: matrixInPoints.m41, ty: matrixInPoints.m42)
   }
 
-  fileprivate static func reverseTransform(forDevicePixelRatio devicePixelRatio: CGFloat)
+  private static func reverseTransform(forDevicePixelRatio devicePixelRatio: CGFloat)
     -> CATransform3D
   {
     CATransform3DMakeScale(1 / devicePixelRatio, 1 / devicePixelRatio, 1)
@@ -273,10 +275,7 @@ final class ClippingMaskViewPool {
     guard let maskView = pool.popFirst() else {
       return ClippingMaskView(frame: frame, devicePixelRatio: devicePixelRatio)
     }
-    maskView.frame = frame
-    maskView.reverseDevicePixelRatio = ClippingMaskView.reverseTransform(
-      forDevicePixelRatio: devicePixelRatio)
-    maskView.reset()
+    maskView.reset(frame: frame, devicePixelRatio: devicePixelRatio)
     return maskView
   }
 
