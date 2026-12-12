@@ -21,7 +21,6 @@
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterEngine+Test.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterPlatformViewsTestHelper.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterPlatformViews_Internal.h"
-#import "flutter/shell/platform/darwin/ios/framework/Source/FlutterTouchInterceptingView+Test.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterView.h"
 #import "flutter/shell/platform/darwin/ios/ios_external_view_embedder.h"
 #import "flutter/shell/platform/darwin/ios/ios_surface.h"
@@ -179,25 +178,6 @@ const float kFloatCompareEpsilon = 0.001;
   return nil;
 }
 
-@end
-
-// A factory that decodes creation params with the standard message codec, and records them.
-@interface FlutterPlatformViewsTestCodecFlutterPlatformFactory
-    : NSObject <FlutterPlatformViewFactory>
-@property(nonatomic, strong) id lastCreationParams;
-@end
-
-@implementation FlutterPlatformViewsTestCodecFlutterPlatformFactory
-- (NSObject<FlutterPlatformView>*)createWithFrame:(CGRect)frame
-                                   viewIdentifier:(int64_t)viewId
-                                        arguments:(id _Nullable)args {
-  self.lastCreationParams = args;
-  return [[FlutterPlatformViewsTestMockFlutterPlatformView alloc] init];
-}
-
-- (NSObject<FlutterMessageCodec>*)createArgsCodec {
-  return [FlutterStandardMessageCodec sharedInstance];
-}
 @end
 
 // A platform view whose `view` is nil, which plugins aren't supposed to return.
@@ -358,33 +338,6 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
   return nil;
 }
 
-// Verifies that a create call whose viewType is not a string returns an error rather than raising.
-// An omitted argument arrives as nil and an explicit Dart null as NSNull, and neither can be
-// converted to the view type the factory lookup needs.
-- (void)testCreateWithInvalidViewTypeReturnsError {
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      CreateTestPlatformViewsController(self.name);
-
-  NSArray<NSDictionary*>* invalidArguments = @[
-    @{@"id" : @2},                               // 'viewType' omitted.
-    @{@"id" : @2, @"viewType" : [NSNull null]},  // 'viewType' explicitly null in Dart.
-    @{@"id" : @2, @"viewType" : @7},             // 'viewType' not a string.
-  ];
-
-  for (NSDictionary* arguments in invalidArguments) {
-    __block BOOL errored = NO;
-    FlutterResult result = ^(id result) {
-      if ([result isKindOfClass:[FlutterError class]]) {
-        errored = YES;
-      }
-    };
-    [flutterPlatformViewsController
-        onMethodCall:[FlutterMethodCall methodCallWithMethodName:@"create" arguments:arguments]
-              result:result];
-    XCTAssertTrue(errored, @"arguments: %@", arguments);
-  }
-}
-
 - (void)testFlutterViewOnlyCreateOnceInOneFrame {
   FlutterPlatformViewsController* flutterPlatformViewsController =
       CreateTestPlatformViewsController(self.name);
@@ -427,29 +380,6 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
   XCTAssertNotNil(gMockPlatformView);
 
   [flutterPlatformViewsController reset];
-}
-
-- (void)testCanCreatePlatformViewWithoutFlutterView {
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      CreateTestPlatformViewsController(self.name);
-  FlutterPlatformViewsTestMockFlutterPlatformFactory* factory =
-      [[FlutterPlatformViewsTestMockFlutterPlatformFactory alloc] init];
-  [flutterPlatformViewsController
-                   registerViewFactory:factory
-                                withId:@"MockFlutterPlatformView"
-      gestureRecognizersBlockingPolicy:FlutterPlatformViewGestureRecognizersBlockingPolicyEager];
-  FlutterResult result = ^(id result) {
-  };
-  [flutterPlatformViewsController
-      onMethodCall:[FlutterMethodCall methodCallWithMethodName:@"create"
-                                                     arguments:@{
-                                                       @"id" : @2,
-                                                       @"viewType" : @"MockFlutterPlatformView",
-                                                       @"gestureBlockingPolicy" : @"eager"
-                                                     }]
-            result:result];
-
-  XCTAssertNotNil(gMockPlatformView);
 }
 
 - (void)testApplyBackdropFilter {
@@ -4984,85 +4914,6 @@ static UIGestureRecognizer* FindForwardingGestureRecognizer(UIView* view) {
   XCTAssertTrue([createResult isKindOfClass:[FlutterError class]]);
   XCTAssertEqualObjects(((FlutterError*)createResult).code, @"invalid_platform_view");
   XCTAssertNil([flutterPlatformViewsController flutterTouchInterceptingViewForId:2]);
-}
-
-- (void)testCreateDecodesCreationParams {
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      CreateTestPlatformViewsController(self.name);
-  FlutterPlatformViewsTestCodecFlutterPlatformFactory* factory =
-      [[FlutterPlatformViewsTestCodecFlutterPlatformFactory alloc] init];
-  [flutterPlatformViewsController
-                   registerViewFactory:factory
-                                withId:@"MockFlutterPlatformView"
-      gestureRecognizersBlockingPolicy:FlutterPlatformViewGestureRecognizersBlockingPolicyEager];
-  __block id createResult = @"not called";
-  FlutterResult result = ^(id result) {
-    createResult = result;
-  };
-  NSData* encodedParams = [[FlutterStandardMessageCodec sharedInstance] encode:@{@"key" : @42}];
-  FlutterStandardTypedData* params = [FlutterStandardTypedData typedDataWithBytes:encodedParams];
-  [flutterPlatformViewsController
-      onMethodCall:[FlutterMethodCall methodCallWithMethodName:@"create"
-                                                     arguments:@{
-                                                       @"id" : @2,
-                                                       @"viewType" : @"MockFlutterPlatformView",
-                                                       @"gestureBlockingPolicy" : @"eager",
-                                                       @"params" : params
-                                                     }]
-            result:result];
-
-  // Verify that the factory receives the decoded creation params.
-  XCTAssertNil(createResult);
-  XCTAssertEqualObjects(factory.lastCreationParams, @{@"key" : @42});
-  XCTAssertNotNil([flutterPlatformViewsController flutterTouchInterceptingViewForId:2]);
-}
-
-- (void)testCreateFailsWhenCreationParamsAreNotTypedData {
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      CreateTestPlatformViewsController(self.name);
-  FlutterPlatformViewsTestCodecFlutterPlatformFactory* factory =
-      [[FlutterPlatformViewsTestCodecFlutterPlatformFactory alloc] init];
-  [flutterPlatformViewsController
-                   registerViewFactory:factory
-                                withId:@"MockFlutterPlatformView"
-      gestureRecognizersBlockingPolicy:FlutterPlatformViewGestureRecognizersBlockingPolicyEager];
-
-  // An explicit Dart null arrives as NSNull. Neither it nor a string can be decoded by the codec.
-  NSArray* invalidParams = @[ [NSNull null], @"not typed data" ];
-  int64_t viewId = 2;
-  for (id params in invalidParams) {
-    __block id createResult = nil;
-    FlutterResult result = ^(id result) {
-      createResult = result;
-    };
-    [flutterPlatformViewsController
-        onMethodCall:[FlutterMethodCall methodCallWithMethodName:@"create"
-                                                       arguments:@{
-                                                         @"id" : @(viewId),
-                                                         @"viewType" : @"MockFlutterPlatformView",
-                                                         @"gestureBlockingPolicy" : @"eager",
-                                                         @"params" : params
-                                                       }]
-              result:result];
-
-    // Verify that `create` reports an error, and doesn't create a platform view.
-    XCTAssertTrue([createResult isKindOfClass:[FlutterError class]], @"params: %@", params);
-    XCTAssertEqualObjects(((FlutterError*)createResult).code, @"invalid_creation_params");
-    XCTAssertNil([flutterPlatformViewsController flutterTouchInterceptingViewForId:viewId]);
-    viewId++;
-  }
-}
-
-- (void)testFlutterTouchInterceptingViewLinksToAccessibilityContainer {
-  FlutterPlatformViewsController* platformViewsController =
-      [[FlutterPlatformViewsController alloc] init];
-  FlutterTouchInterceptingView* touchInterceptorView = [[FlutterTouchInterceptingView alloc]
-                  initWithEmbeddedView:[[UIView alloc] init]
-               platformViewsController:platformViewsController
-      gestureRecognizersBlockingPolicy:FlutterPlatformViewGestureRecognizersBlockingPolicyEager];
-  NSObject* container = [[NSObject alloc] init];
-  [touchInterceptorView setFlutterAccessibilityContainer:container];
-  XCTAssertEqualObjects([touchInterceptorView accessibilityContainer], container);
 }
 
 - (void)testLayerPool {

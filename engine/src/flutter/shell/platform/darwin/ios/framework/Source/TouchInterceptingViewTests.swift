@@ -30,6 +30,16 @@ struct TouchInterceptingViewTests {
       gestureRecognizersBlockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicyEager)
   }
 
+  /// Verifies that the view's accessibility container is `flutterAccessibilityContainer`.
+  @Test func accessibilityContainerIsFlutterAccessibilityContainer() {
+    let view = makeTouchInterceptingView()
+    let container = NSObject()
+
+    view.flutterAccessibilityContainer = container
+
+    #expect((view.accessibilityContainer() as AnyObject?) === container)
+  }
+
   /// Verifies that `hitTest(_:with:)` asks for the view controller on every call rather than
   /// keeping the first one, and passes the touch behind the platform view while there's none.
   @Test func hitTestAsksForTheViewControllerOnEveryCall() {
