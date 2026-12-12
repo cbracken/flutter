@@ -74,6 +74,9 @@ source_set("InternalFlutterSwift") {
   ]
   sources = [
     "framework/Source/AccessibilityFeatures.swift",
+    "framework/Source/CATransform3D+DevicePixelRatio.swift",
+    "framework/Source/CGRect+DevicePixelRatio.swift",
+    "framework/Source/CGSize+DevicePixelRatio.swift",
     "framework/Source/ClippingMaskView.swift",
     "framework/Source/ConnectionCollection.swift",
     "framework/Source/DisplayLinkManager.swift",
@@ -284,6 +287,9 @@ if (enable_ios_unittests) {
     bridge_header = "FlutterTests-Bridging-Header.h"
     sources = [
       "framework/Source/AccessibilityFeaturesTests.swift",
+      "framework/Source/CATransform3D+DevicePixelRatioTests.swift",
+      "framework/Source/CGRect+DevicePixelRatioTests.swift",
+      "framework/Source/CGSize+DevicePixelRatioTests.swift",
       "framework/Source/ChildClippingViewTests.swift",
       "framework/Source/ClippingMaskViewTests.swift",
       "framework/Source/ConnectionCollectionTests.swift",

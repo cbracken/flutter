@@ -113,12 +113,14 @@ struct PlatformViewMutatorTests {
   /// The device pixel ratio that the tests apply layers with.
   private let devicePixelRatio: CGFloat = 2
 
-  /// The platform view's bounding rect, in physical pixels: 40×30 points at (10, 15).
-  private let boundingRect = CGRect(x: 20, y: 30, width: 80, height: 60)
+  /// The platform view's bounding rect, in physical pixels.
+  private var boundingRect: CGRect {
+    CGRect(x: 10, y: 15, width: 40, height: 30).inPixels(devicePixelRatio: devicePixelRatio)
+  }
 
   /// The layer tree always starts the mutations with a scale by the device pixel ratio.
   private var screenScale: PlatformViewMutation {
-    Mutation.transform(CATransform3DMakeScale(devicePixelRatio, devicePixelRatio, 1))
+    Mutation.transform(.pointsToPixels(devicePixelRatio: devicePixelRatio))
   }
 
   /// A rect that covers the whole platform view, in physical pixels.
@@ -192,8 +194,9 @@ struct PlatformViewMutatorTests {
   /// Verifies that a backdrop filter adds a visual effect view that covers the part of the filter
   /// rect inside the clip view, blurred by the x sigma, which doesn't intercept touches.
   @Test func backdropFilterAddsAVisualEffectView() throws {
-    // (0, 0, 30, 30) in points, which overlaps the clip view at (10, 15, 20, 15).
-    let filterRect = CGRect(x: 0, y: 0, width: 60, height: 60)
+    // Overlaps the clip view at (10, 15, 20, 15) in points.
+    let filterRect = CGRect(x: 0, y: 0, width: 30, height: 30).inPixels(
+      devicePixelRatio: devicePixelRatio)
     apply([screenScale, Mutation.backdropFilter(filterRect, blurSigmaX: 5, blurSigmaY: 2)])
 
     let backdropFilterViews = views.backdropFilterViews

@@ -221,9 +221,9 @@ struct ClippingMaskTests {
 
     let reusedMaskView = pool.dequeueMaskView(frame: maskViewFrame, devicePixelRatio: 2)
     try #require(reusedMaskView === maskView)
-    // In physical pixels. With a device pixel ratio of 2, this is (25, 25, 50, 50) in points.
     reusedMaskView.clipRect(
-      CGRect(x: 50, y: 50, width: 100, height: 100), matrix: CATransform3DIdentity)
+      CGRect(x: 25, y: 25, width: 50, height: 50).inPixels(devicePixelRatio: 2),
+      matrix: CATransform3DIdentity)
 
     // This point is inside the clip in points, and outside it if the clip were converted with the
     // previous device pixel ratio of 1.

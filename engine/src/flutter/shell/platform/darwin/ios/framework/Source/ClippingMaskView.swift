@@ -77,15 +77,11 @@ struct ClippingMask {
 /// software, in `draw(_:)`.
 final class ClippingMaskView: UIView {
 
-  /// A scale transform that reverses the device pixel ratio.
+  /// A scale transform that converts physical pixels to points.
   ///
   /// The transforms passed to the clip methods are in physical pixels. They're concatenated with this
   /// transform to convert them to points.
-  ///
-  /// The device pixel ratio is the number of physical pixels per point. See
-  /// https://developer.apple.com/documentation/uikit/uiscreen/1617836-scale for information about
-  /// screen scale, which is the device pixel ratio of a screen.
-  private var reverseDevicePixelRatio: CATransform3D
+  private var pixelsToPoints: CATransform3D
 
   /// The clips, in points.
   private var clips: ClippingMask
@@ -100,7 +96,7 @@ final class ClippingMaskView: UIView {
   }
 
   init(frame: CGRect, devicePixelRatio: CGFloat) {
-    reverseDevicePixelRatio = Self.reverseTransform(forDevicePixelRatio: devicePixelRatio)
+    pixelsToPoints = .pixelsToPoints(devicePixelRatio: devicePixelRatio)
     clips = ClippingMask(bounds: .zero)
     super.init(frame: frame)
     backgroundColor = .clear
@@ -114,7 +110,7 @@ final class ClippingMaskView: UIView {
   /// Removes all clips, and sets the frame and the device pixel ratio that clips are converted with.
   func reset(frame: CGRect, devicePixelRatio: CGFloat) {
     self.frame = frame
-    reverseDevicePixelRatio = Self.reverseTransform(forDevicePixelRatio: devicePixelRatio)
+    pixelsToPoints = .pixelsToPoints(devicePixelRatio: devicePixelRatio)
     clips = ClippingMask(bounds: bounds)
     shapeLayer.path = nil
     setNeedsDisplay()
@@ -233,16 +229,10 @@ final class ClippingMaskView: UIView {
   /// Returns the affine part of `matrix`, ignoring its z and perspective components, converted from
   /// physical pixels to points.
   private func affineTransformInPoints(from matrix: CATransform3D) -> CGAffineTransform {
-    let matrixInPoints = CATransform3DConcat(matrix, reverseDevicePixelRatio)
+    let matrixInPoints = CATransform3DConcat(matrix, pixelsToPoints)
     return CGAffineTransform(
       a: matrixInPoints.m11, b: matrixInPoints.m12, c: matrixInPoints.m21, d: matrixInPoints.m22,
       tx: matrixInPoints.m41, ty: matrixInPoints.m42)
-  }
-
-  private static func reverseTransform(forDevicePixelRatio devicePixelRatio: CGFloat)
-    -> CATransform3D
-  {
-    CATransform3DMakeScale(1 / devicePixelRatio, 1 / devicePixelRatio, 1)
   }
 }
 

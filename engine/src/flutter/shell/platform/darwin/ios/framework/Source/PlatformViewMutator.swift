@@ -78,9 +78,7 @@ final class PlatformViewMutator {
     devicePixelRatio: CGFloat
   ) {
     // TODO(https://github.com/flutter/flutter/issues/109700)
-    let frame = CGRect(
-      x: 0, y: 0, width: layer.size.width / devicePixelRatio,
-      height: layer.size.height / devicePixelRatio)
+    let frame = CGRect(origin: .zero, size: layer.size.inPoints(devicePixelRatio: devicePixelRatio))
     let touchInterceptor = platformView.touchInterceptor
     touchInterceptor.layer.transform = CATransform3DIdentity
     touchInterceptor.frame = frame
@@ -90,10 +88,7 @@ final class PlatformViewMutator {
     // Because the translate matrix in the Mutator Stack also includes the offset, when we apply the
     // transforms matrix in `applyMutations(_:to:flutterView:devicePixelRatio:)`, we need to
     // remember to do a reverse translate.
-    let rect = layer.boundingRect
-    platformView.rootView.frame = CGRect(
-      x: rect.origin.x / devicePixelRatio, y: rect.origin.y / devicePixelRatio,
-      width: rect.size.width / devicePixelRatio, height: rect.size.height / devicePixelRatio)
+    platformView.rootView.frame = layer.boundingRect.inPoints(devicePixelRatio: devicePixelRatio)
 
     guard let flutterView else {
       return
@@ -176,8 +171,7 @@ final class PlatformViewMutator {
           break
         }
         // `filterRect` is in global coordinates. We need to convert to local space.
-        let filterRect = rect.applying(
-          CGAffineTransform(scaleX: 1 / devicePixelRatio, y: 1 / devicePixelRatio))
+        let filterRect = rect.inPoints(devicePixelRatio: devicePixelRatio)
         // `filterRect` represents the rect that should be filtered inside the `flutterView`.
         // The `PlatformViewFilter` needs the frame inside the `clipView` that needs to be
         // filtered.
@@ -239,9 +233,8 @@ final class PlatformViewMutator {
     // 500 points in UIKit for devices that has screenScale of 2. We need to scale the
     // transformMatrix down to the logical resolution before applying it to the layer of
     // PlatformView.
-    let pointScale = 1.0 / devicePixelRatio
     transformMatrix = CATransform3DConcat(
-      transformMatrix, CATransform3DMakeScale(pointScale, pointScale, 1))
+      transformMatrix, .pixelsToPoints(devicePixelRatio: devicePixelRatio))
 
     // Reverse the offset of the clipView.
     // The clipView's frame includes the final translate of the final transform matrix.

@@ -481,10 +481,7 @@ final class PlatformViewsController: NSObject {
     }
 
     // Set the size of the clipping view, which clips the overlay view to `overlay.rect`.
-    let rect = overlay.rect
-    views.clippingView.frame = CGRect(
-      x: rect.origin.x / devicePixelRatio, y: rect.origin.y / devicePixelRatio,
-      width: rect.size.width / devicePixelRatio, height: rect.size.height / devicePixelRatio)
+    views.clippingView.frame = overlay.rect.inPoints(devicePixelRatio: devicePixelRatio)
 
     // Set a unique view identifier.
     // This allows the clipping view to be identified in XCUITests.
