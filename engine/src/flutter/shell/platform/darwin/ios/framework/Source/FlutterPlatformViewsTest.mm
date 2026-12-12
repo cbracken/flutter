@@ -24,6 +24,7 @@
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterTouchInterceptingView+Test.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterView.h"
 #import "flutter/shell/platform/darwin/ios/ios_external_view_embedder.h"
+#import "flutter/shell/platform/darwin/ios/ios_surface.h"
 #import "flutter/shell/platform/darwin/ios/platform_view_layer_conversion.h"
 
 FLUTTER_ASSERT_ARC
@@ -5517,6 +5518,11 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
   // IOSurface-backed XR10 textures, so the overlay can't render in that format here.
   // `MTLPixelFormatRGBA16Float` is also a wide gamut format.
   ((CAMetalLayer*)flutterView.layer).pixelFormat = MTLPixelFormatRGBA16Float;
+  // Create the Flutter view's GPU surface, as `PlatformViewIOS` does. This sets the Impeller
+  // context's color format to the format of the Flutter view's layer.
+  std::unique_ptr<flutter::IOSSurface> flutterViewSurface =
+      flutter::IOSSurface::Create(engine.platformView->GetIosContext(), flutterView.layer);
+  XCTAssertNotEqual(flutterViewSurface->CreateGPUSurface(), nullptr);
   FlutterPlatformViewsController* flutterPlatformViewsController =
       [self createOverlayTestControllerWithFlutterView:flutterView];
   std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
@@ -5556,30 +5562,6 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
   XCTAssertNotNil(overlayLayer);
   XCTAssertEqual(overlayLayer.contentsScale, 3.0);
   XCTAssertEqual(overlayLayer.rasterizationScale, 3.0);
-}
-
-- (void)testFlutterViewPixelFormat {
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      CreateTestPlatformViewsController(self.name);
-
-  // Verify that the pixel format is BGRA8Unorm when there is no Flutter view.
-  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatBGRA8Unorm);
-
-  // Verify that the pixel format is BGRA8Unorm when the Flutter view's layer isn't a Metal layer.
-  UIView* plainView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 500, 500)];
-  flutterPlatformViewsController.flutterView = plainView;
-  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatBGRA8Unorm);
-
-  // Verify that the pixel format is that of the Flutter view's Metal layer.
-  FlutterEngine* engine = [self createRunningEngine];
-  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
-  ((CAMetalLayer*)flutterView.layer).pixelFormat = MTLPixelFormatBGRA10_XR;
-  flutterPlatformViewsController.flutterView = flutterView;
-  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatBGRA10_XR);
-
-  // Verify that the pixel format is BGRA8Unorm again once the Flutter view is cleared.
-  flutterPlatformViewsController.flutterView = nil;
-  XCTAssertEqual([flutterPlatformViewsController flutterViewPixelFormat], MTLPixelFormatBGRA8Unorm);
 }
 
 // The raster thread must not wait on the platform thread to create overlay layers. The platform

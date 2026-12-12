@@ -10,6 +10,7 @@
 #include "flutter/flow/view_slicer.h"
 #include "flutter/fml/make_copyable.h"
 #include "flutter/fml/trace_event.h"
+#include "flutter/impeller/renderer/backend/metal/formats_mtl.h"
 #import "flutter/shell/platform/darwin/ios/InternalFlutterSwift/InternalFlutterSwift.h"
 #import "flutter/shell/platform/darwin/ios/framework/Source/FlutterPlatformViewFrame.h"
 #include "flutter/shell/platform/darwin/ios/framework/Source/overlay_layer_pool.h"
@@ -280,7 +281,13 @@ void IOSExternalViewEmbedder::CreateMissingOverlays(size_t required_overlay_laye
   }
   size_t missing_layer_count = required_overlay_layers - layer_pool_.size();
 
-  MTLPixelFormat pixel_format = [platform_views_controller_ flutterViewPixelFormat];
+  // Match the pixel format of the Flutter view's surface. `IOSSurfaceMetalImpeller` sets it as the
+  // Impeller context's default color format when it creates its GPU surface.
+  MTLPixelFormat pixel_format = MTLPixelFormatBGRA8Unorm;
+  if (std::shared_ptr<impeller::Context> impeller_context = ios_context_->GetImpellerContext()) {
+    pixel_format =
+        impeller::ToMTLPixelFormat(impeller_context->GetCapabilities()->GetDefaultColorFormat());
+  }
   for (size_t i = 0; i < missing_layer_count; i++) {
     layer_pool_.CreateLayer(ios_context_, device_pixel_ratio_, pixel_format);
   }
