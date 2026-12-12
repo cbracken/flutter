@@ -63,6 +63,17 @@ final class PlatformViewsController: NSObject {
   /// The platform views keyed by view ID.
   private var platformViews: [Int64: PlatformViewInfo] = [:]
 
+  /// The layer that each platform view was last composited with, keyed by view ID.
+  ///
+  /// `present(_:)` composites a platform view only if its layer in the frame differs from this one.
+  ///
+  /// A new platform view has no entry, and an entry is removed with its platform view. The
+  /// controller also removes a platform view's entry in the following cases, so that the platform
+  /// view is composited in the next frame that includes it:
+  /// * when the platform view is removed from the Flutter view
+  /// * when the Flutter view changes
+  private var lastCompositedLayers: [Int64: PlatformViewLayer] = [:]
+
   /// The IDs of views to be disposed, as requested via the `dispose` method channel call.
   ///
   /// These will be removed from the view hierarchy in `present(_:)`, in the same `CATransaction`
@@ -105,9 +116,7 @@ final class PlatformViewsController: NSObject {
       // Clear the platform views' last composited layers so that they are recomposited in the next
       // frame that includes them.
       // Otherwise views would keep clips computed against the previous Flutter view.
-      for info in platformViews.values {
-        info.lastCompositedLayer = nil
-      }
+      lastCompositedLayers.removeAll()
     }
   }
 
@@ -361,6 +370,7 @@ final class PlatformViewsController: NSObject {
       info.rootView.removeFromSuperview()
     }
     platformViews.removeAll()
+    lastCompositedLayers.removeAll()
     previousCompositionOrderIds.removeAll()
 
     // Discard any pending disposals, since their views were removed above.
@@ -422,13 +432,14 @@ final class PlatformViewsController: NSObject {
 
     // Composite Platform Views.
     for layer in frame.layers {
-      let info = platformViews[layer.viewId]
       // Recomposite only the views whose layers changed since they were last composited.
-      if info?.lastCompositedLayer == layer {
+      if lastCompositedLayers[layer.viewId] == layer {
         continue
       }
       compositeLayer(layer, devicePixelRatio: frame.devicePixelRatio)
-      info?.lastCompositedLayer = layer
+      if platformViews[layer.viewId] != nil {
+        lastCompositedLayers[layer.viewId] = layer
+      }
     }
 
     // Present callbacks.
@@ -568,10 +579,9 @@ final class PlatformViewsController: NSObject {
 
     // Remove unused platform views.
     for viewId in previousCompositionOrderIds where !compositionOrder.contains(viewId) {
-      let info = platformViews[viewId]
-      info?.rootView.removeFromSuperview()
+      platformViews[viewId]?.rootView.removeFromSuperview()
       // Clear the layer so that the view is composited in the next frame that includes it.
-      info?.lastCompositedLayer = nil
+      lastCompositedLayers[viewId] = nil
     }
   }
 
@@ -594,6 +604,7 @@ final class PlatformViewsController: NSObject {
         views.append(rootView)
       }
       platformViews.removeValue(forKey: viewId)
+      lastCompositedLayers.removeValue(forKey: viewId)
     }
     viewsToDispose = viewsToDelayDispose
     return views
