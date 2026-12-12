@@ -25,7 +25,7 @@ final class TouchInterceptingView: UIView {
   private(set) weak var embeddedView: UIView?
 
   /// The gesture recognizers blocking policy of the platform view.
-  @objc let blockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy
+  let blockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy
 
   /// The object to return as this view's `accessibilityContainer`.
   @objc var flutterAccessibilityContainer: Any?
@@ -322,7 +322,6 @@ final class DelayingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerD
 /// recognizer, which sends them up the responder chain. Since the embedded view handles them, they
 /// don't reach the framework in this phase either, so this recognizer also dispatches them to the
 /// Flutter view.
-@objc(ForwardingGestureRecognizer)
 final class ForwardingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
   /// Returns the view controller to dispatch each touch sequence to.

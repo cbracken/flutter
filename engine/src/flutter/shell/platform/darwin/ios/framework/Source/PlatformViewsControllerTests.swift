@@ -4,6 +4,7 @@
 
 import Testing
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 @testable import InternalFlutterSwift
 
@@ -55,13 +56,16 @@ private final class FakeCodecPlatformViewFactory: NSObject, FlutterPlatformViewF
   }
 }
 
-/// Returns a controller with `factory` registered for `fakeViewType`.
+/// Returns a controller with `factory` registered for `fakeViewType` with `blockingPolicy`.
 @MainActor
-private func makeController(factory: FlutterPlatformViewFactory) -> PlatformViewsController {
+private func makeController(
+  factory: FlutterPlatformViewFactory,
+  blockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy =
+    FlutterPlatformViewGestureRecognizersBlockingPolicyEager
+) -> PlatformViewsController {
   let controller = PlatformViewsController()
   controller.register(
-    factory, withId: fakeViewType,
-    gestureRecognizersBlockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicyEager)
+    factory, withId: fakeViewType, gestureRecognizersBlockingPolicy: blockingPolicy)
   return controller
 }
 
@@ -93,8 +97,10 @@ private func send(
 }
 
 /// Returns the arguments of a `create` method call.
-private func createArguments(id: Int, viewType: String = fakeViewType) -> [String: Any] {
-  ["id": id, "viewType": viewType, "gestureBlockingPolicy": "eager"]
+private func createArguments(
+  id: Int, viewType: String = fakeViewType, gestureBlockingPolicy: String = "eager"
+) -> [String: Any] {
+  ["id": id, "viewType": viewType, "gestureBlockingPolicy": gestureBlockingPolicy]
 }
 
 /// A `viewType` argument of a create call that isn't a string.
@@ -194,6 +200,70 @@ struct PlatformViewsControllerTests {
 
     #expect((result as? FlutterError)?.code == "unregistered_view_type")
     #expect(controller.platformView(forId: 42) == nil)
+  }
+
+  /// Verifies that the gesture blocking policy from the framework overrides the one the factory
+  /// was registered with, unless it's `fallbackToPluginDefault`.
+  @Test(arguments: [
+    ("eager", FlutterPlatformViewGestureRecognizersBlockingPolicyEager),
+    (
+      "waitUntilTouchesEnded",
+      FlutterPlatformViewGestureRecognizersBlockingPolicyWaitUntilTouchesEnded
+    ),
+    ("doNotBlockGesture", FlutterPlatformViewGestureRecognizersBlockingPolicyDoNotBlockGesture),
+    (
+      "fallbackToPluginDefault",
+      FlutterPlatformViewGestureRecognizersBlockingPolicyWaitUntilTouchesEnded
+    ),
+  ])
+  func createUsesTheGestureBlockingPolicyFromTheFramework(
+    policyName: String, expectedPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy
+  ) {
+    let controller = makeController(
+      factory: FakePlatformViewFactory(view: UIView()),
+      blockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicyWaitUntilTouchesEnded)
+
+    let result = send(
+      "create", createArguments(id: 2, gestureBlockingPolicy: policyName), to: controller)
+
+    #expect(result == nil)
+    #expect(controller.flutterTouchInterceptingView(forId: 2)?.blockingPolicy == expectedPolicy)
+  }
+
+  @Test func createWithAnUnknownGestureBlockingPolicyReportsAnError() throws {
+    let controller = makeController()
+
+    let result = send(
+      "create", createArguments(id: 6, gestureBlockingPolicy: "unknownPolicy"), to: controller)
+
+    let error = try #require(result as? FlutterError)
+    #expect(error.code == "unknown_gesture_blocking_policy")
+    #expect(
+      error.message == "Trying to create a platform view with an unknown gesture blocking policy")
+    #expect(error.details as? String == "view id: '6'")
+    #expect(controller.flutterTouchInterceptingView(forId: 6) == nil)
+  }
+
+  /// Verifies that a platform view created before the controller has a view controller forwards
+  /// touches to the view controller once it's set.
+  @Test func touchesAreForwardedToAViewControllerSetAfterCreate() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 2), to: controller) == nil)
+    let touchInterceptingView = try #require(controller.flutterTouchInterceptingView(forId: 2))
+    let recognizer = try #require(
+      touchInterceptingView.gestureRecognizers?.compactMap { $0 as? ForwardingGestureRecognizer }
+        .first)
+    let event = UIEvent()
+    let touchesBeforeViewController: Set = [UITouch()]
+    recognizer.touchesBegan(touchesBeforeViewController, with: event)
+    recognizer.touchesEnded(touchesBeforeViewController, with: event)
+    let flutterViewController = FakeFlutterViewController()
+    let touches: Set = [UITouch()]
+
+    controller.flutterViewController = flutterViewController
+    recognizer.touchesBegan(touches, with: event)
+
+    #expect(flutterViewController.touchCalls == [.began(touches)])
   }
 
   @Test func disposeOfAnUnknownViewReportsUnknownView() {
