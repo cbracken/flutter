@@ -106,35 +106,9 @@ private func blurRadius(of visualEffectView: UIVisualEffectView) -> Double? {
   return (gaussianBlur?.value(forKey: "inputRadius") as? NSNumber)?.doubleValue
 }
 
-/// Makes `PlatformViewFilter` behave as if `UIVisualEffectView`'s private implementation has
-/// changed, so that it can't create filters until `PlatformViewFilter.resetPreparation()` is called.
-///
-/// Returns whether it worked, so that tests fail clearly if a change to `UIVisualEffectView` stops
-/// it from working.
-@MainActor
-private func breakPlatformViewFilter() -> Bool {
-  PlatformViewFilter.resetPreparation()
-  let visualEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
-  let backdropView = visualEffectView.subviews.first {
-    NSStringFromClass(type(of: $0)).hasSuffix("BackdropView")
-  }
-  let filters = backdropView?.layer.filters?.compactMap { $0 as? NSObject } ?? []
-  let gaussianBlur = filters.first { ($0.value(forKey: "name") as? String) == "gaussianBlur" }
-  gaussianBlur?.setValue("notGaussianBlur", forKey: "name")
-  // Creating a filter caches what it finds in the visual effect view.
-  let filter = PlatformViewFilter(
-    frame: .zero, blurRadius: 1, cornerRadius: 0, isRoundedSuperellipse: false,
-    visualEffectView: visualEffectView)
-  return filter == nil
-}
-
 /// Tests that apply layers to a platform view's views with `PlatformViewMutator`.
-///
-/// `PlatformViewFilter` caches what it finds in `UIVisualEffectView`'s private implementation. The
-/// tests reset the cache before they start, and any test that breaks it resets it when it finishes,
-/// so that other tests can create filters.
 @MainActor
-@Suite(.serialized) struct PlatformViewMutatorTests {
+struct PlatformViewMutatorTests {
 
   /// The device pixel ratio that the tests apply layers with.
   private let devicePixelRatio: CGFloat = 2
@@ -153,15 +127,15 @@ private func breakPlatformViewFilter() -> Bool {
   private let mutator = PlatformViewMutator()
   private let views = PlatformViewHierarchy()
 
-  init() {
-    PlatformViewFilter.resetPreparation()
-  }
-
-  /// Applies a layer with `mutations` to `views`.
-  private func apply(_ mutations: [PlatformViewMutation], attached: Bool = true) {
+  /// Applies a layer with `mutations` to `views` with `mutator`, or the default mutator if it's
+  /// nil.
+  private func apply(
+    _ mutations: [PlatformViewMutation], attached: Bool = true,
+    mutator: PlatformViewMutator? = nil
+  ) {
     let layer = PlatformViewLayer(
       viewId: 0, boundingRect: boundingRect, size: boundingRect.size, mutations: mutations)
-    mutator.apply(
+    (mutator ?? self.mutator).apply(
       layer, to: views.info, flutterView: attached ? views.flutterView : nil,
       devicePixelRatio: devicePixelRatio)
   }
@@ -310,22 +284,37 @@ private func breakPlatformViewFilter() -> Bool {
     #expect(views.clipView.mask == nil)
   }
 
-  /// Verifies that once a backdrop filter can't be created, the mutator stops applying backdrop
-  /// filters, and leaves the existing ones in place.
-  @Test func failingToCreateABackdropFilterDisablesBackdropFilters() throws {
-    defer { PlatformViewFilter.resetPreparation() }
+  /// Verifies that the mutator finds the internals of `UIVisualEffectView` once, and uses them for
+  /// all the backdrop filters it applies.
+  @Test func findsVisualEffectViewInternalsOnce() {
+    var findCount = 0
+    let mutator = PlatformViewMutator(findVisualEffectViewInternals: {
+      findCount += 1
+      return VisualEffectViewInternals(of: $0)
+    })
     let backdropFilter = Mutation.backdropFilter(coveringRect, blurSigmaX: 5, blurSigmaY: 5)
-    apply([screenScale, backdropFilter])
-    let originalViews = views.backdropFilterViews
-    try #require(originalViews.count == 1)
 
-    try #require(breakPlatformViewFilter())
-    apply([screenScale, backdropFilter, backdropFilter])
-    #expect(views.backdropFilterViews == originalViews)
+    apply([screenScale, backdropFilter, backdropFilter], mutator: mutator)
+    apply([screenScale, backdropFilter, backdropFilter, backdropFilter], mutator: mutator)
 
-    // The mutator doesn't try again, even once filters can be created.
-    PlatformViewFilter.resetPreparation()
-    apply([screenScale, backdropFilter, backdropFilter])
-    #expect(views.backdropFilterViews == originalViews)
+    #expect(views.backdropFilterViews.count == 3)
+    #expect(findCount == 1)
+  }
+
+  /// Verifies that if the internals of `UIVisualEffectView` can't be found, the mutator applies no
+  /// backdrop filters, and doesn't look for the internals again.
+  @Test func backdropFiltersAreSkippedIfVisualEffectViewInternalsAreNotFound() {
+    var findCount = 0
+    let mutator = PlatformViewMutator(findVisualEffectViewInternals: { _ in
+      findCount += 1
+      return nil
+    })
+    let backdropFilter = Mutation.backdropFilter(coveringRect, blurSigmaX: 5, blurSigmaY: 5)
+
+    apply([screenScale, backdropFilter, backdropFilter], mutator: mutator)
+    apply([screenScale, backdropFilter], mutator: mutator)
+
+    #expect(views.backdropFilterViews.isEmpty)
+    #expect(findCount == 1)
   }
 }

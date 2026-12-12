@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import InternalFlutterSwiftCommon
 import UIKit
 
 /// Applies the frames, transforms, clips, opacity, and backdrop filters described by
@@ -30,13 +31,38 @@ final class PlatformViewMutator {
     }
   }
 
+  /// Whether blurred backdrop filters can be applied.
+  private enum BlurSupport {
+    /// No blurred backdrop filter has been applied yet, so the mutator hasn't looked for what blur
+    /// filters modify in a `UIVisualEffectView`.
+    case unknown
+    /// Blur filters modify these parts of each `UIVisualEffectView`.
+    case supported(VisualEffectViewInternals)
+    /// The implementation of `UIVisualEffectView` has changed so that blur filters can't be
+    /// applied.
+    case unsupported
+  }
+
   private let maskViewPool = ClippingMaskViewPool(
     capacity: PlatformViewMutator.maskViewPoolCapacity)
 
-  /// Whether blurred backdrop filters can be applied.
-  ///
-  /// Defaults to true, but becomes false if blurred backdrop filters cannot be applied.
-  private var canApplyBlurBackdrop = true
+  /// Finds what blur filters modify in a `UIVisualEffectView`, or returns nil if it can't.
+  private let findVisualEffectViewInternals:
+    @MainActor (UIVisualEffectView) -> VisualEffectViewInternals?
+
+  /// Whether blurred backdrop filters can be applied, which the mutator finds out when it first
+  /// applies one.
+  private var blurSupport = BlurSupport.unknown
+
+  /// Creates a mutator that uses `findVisualEffectViewInternals` to find what blur filters modify
+  /// in a `UIVisualEffectView`.
+  init(
+    findVisualEffectViewInternals:
+      @escaping @MainActor (UIVisualEffectView) -> VisualEffectViewInternals? =
+      VisualEffectViewInternals.init(of:)
+  ) {
+    self.findVisualEffectViewInternals = findVisualEffectViewInternals
+  }
 
   /// Applies `layer` to `platformView`.
   ///
@@ -146,7 +172,7 @@ final class PlatformViewMutator {
       case .opacity(let opacity):
         embeddedView.alpha = opacity * embeddedView.alpha
       case .backdropFilter(let rect, let blurSigmaX, _):
-        guard canApplyBlurBackdrop else {
+        if case .unsupported = blurSupport {
           break
         }
         // `filterRect` is in global coordinates. We need to convert to local space.
@@ -181,16 +207,15 @@ final class PlatformViewMutator {
         visualEffectView.layer.cornerCurve = isRoundedSuperellipse ? .continuous : .circular
         visualEffectView.clipsToBounds = true
 
-        if let filter = PlatformViewFilter(
-          frame: frameInClipView,
-          blurRadius: blurRadius,
-          cornerRadius: cornerRadius,
-          isRoundedSuperellipse: isRoundedSuperellipse,
-          visualEffectView: visualEffectView)
-        {
-          blurFilters.append(filter)
-        } else {
-          canApplyBlurBackdrop = false
+        if let internals = visualEffectViewInternals(for: visualEffectView) {
+          blurFilters.append(
+            PlatformViewFilter(
+              frame: frameInClipView,
+              blurRadius: blurRadius,
+              cornerRadius: cornerRadius,
+              isRoundedSuperellipse: isRoundedSuperellipse,
+              visualEffectView: visualEffectView,
+              internals: internals))
         }
       case .backdropClipRect:
         // The frame already handles cropping into the rect so this can
@@ -206,9 +231,7 @@ final class PlatformViewMutator {
       }
     }
 
-    if canApplyBlurBackdrop {
-      clipView.applyBlurBackdropFilters(blurFilters)
-    }
+    clipView.applyBlurBackdropFilters(blurFilters)
 
     // The UIKit frame is set based on the logical resolution (points) instead of physical.
     // (https://developer.apple.com/library/archive/documentation/DeviceInformation/Reference/iOSDeviceCompatibility/Displays/Displays.html).
@@ -232,6 +255,31 @@ final class PlatformViewMutator {
       transformMatrix, CATransform3DMakeTranslation(-origin.x, -origin.y, 0))
 
     embeddedView.layer.transform = transformMatrix
+  }
+
+  /// Returns what blur filters modify in visual effect views like `visualEffectView`, or nil if
+  /// blur filters can't be applied.
+  ///
+  /// Looks in `visualEffectView` the first time it's called, and updates `blurSupport`.
+  private func visualEffectViewInternals(
+    for visualEffectView: UIVisualEffectView
+  ) -> VisualEffectViewInternals? {
+    switch blurSupport {
+    case .supported(let internals):
+      return internals
+    case .unsupported:
+      return nil
+    case .unknown:
+      guard let internals = findVisualEffectViewInternals(visualEffectView) else {
+        Logger.logError(
+          "Apple's API for UIVisualEffectView changed. Update the implementation to access the "
+            + "gaussianBlur CAFilter.")
+        blurSupport = .unsupported
+        return nil
+      }
+      blurSupport = .supported(internals)
+      return internals
+    }
   }
 
   /// Resets the anchor of `layer` to match the transform operation from flow.

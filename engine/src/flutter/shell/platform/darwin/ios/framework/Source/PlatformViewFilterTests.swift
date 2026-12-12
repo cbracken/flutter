@@ -7,12 +7,16 @@ import UIKit
 
 @testable import InternalFlutterSwift
 
-/// Returns a filter for `visualEffectView`, with a 10×10 frame and a blur radius of 5.
+/// Returns a filter for `visualEffectView`, with a 10×10 frame and a blur radius of 5, or nil if
+/// the internals of `visualEffectView` can't be found.
 @MainActor
 private func makeFilter(visualEffectView: UIVisualEffectView) -> PlatformViewFilter? {
-  PlatformViewFilter(
+  guard let internals = VisualEffectViewInternals(of: visualEffectView) else {
+    return nil
+  }
+  return PlatformViewFilter(
     frame: CGRect(x: 0, y: 0, width: 10, height: 10), blurRadius: 5, cornerRadius: 0,
-    isRoundedSuperellipse: false, visualEffectView: visualEffectView)
+    isRoundedSuperellipse: false, visualEffectView: visualEffectView, internals: internals)
 }
 
 /// Whether `view`'s class name ends with `suffix`.
@@ -20,45 +24,70 @@ private func classNameOf(_ view: UIView, hasSuffix suffix: String) -> Bool {
   NSStringFromClass(type(of: view)).hasSuffix(suffix)
 }
 
-/// These tests check how `PlatformViewFilter` handles changes to `UIVisualEffectView`'s private
-/// implementation, which it reads once and caches. Each test resets the cache before it starts, and
-/// the tests that change the implementation also reset it when they finish, so that later tests
-/// can create filters.
+/// Tests that `VisualEffectViewInternals` finds what blur filters modify in a `UIVisualEffectView`,
+/// and fails when that has changed in `UIVisualEffectView`'s private implementation.
 @MainActor
-@Suite(.serialized) struct PlatformViewFilterTests {
+struct VisualEffectViewInternalsTests {
 
-  init() {
-    PlatformViewFilter.resetPreparation()
-  }
-
-  /// Verifies that a filter can be created from a standard `UIVisualEffectView`.
-  @Test func applyBackdropFilterCorrectAPI() {
+  /// Verifies that the internals of a standard `UIVisualEffectView` are found.
+  @Test func findsTheInternalsOfABlurEffectView() throws {
     let visualEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
-    #expect(makeFilter(visualEffectView: visualEffectView) != nil)
+
+    let internals = try #require(VisualEffectViewInternals(of: visualEffectView))
+
+    let subviews = visualEffectView.subviews
+    #expect(classNameOf(subviews[internals.backdropViewIndex], hasSuffix: "BackdropView"))
+    #expect(
+      classNameOf(subviews[internals.visualEffectSubviewIndex], hasSuffix: "VisualEffectSubview"))
+    #expect((internals.gaussianBlurFilter.value(forKey: "name") as? String) == "gaussianBlur")
   }
 
-  /// Verifies that no filter is created from a `UIVisualEffectView` with no blur effect.
-  @Test func applyBackdropFilterAPIChangedInvalidUIVisualEffectView() {
-    defer { PlatformViewFilter.resetPreparation() }
-    let visualEffectView = UIVisualEffectView()
-    #expect(makeFilter(visualEffectView: visualEffectView) == nil)
+  /// Verifies that no internals are found in a `UIVisualEffectView` with no blur effect.
+  @Test func failsWithoutABlurEffect() {
+    #expect(VisualEffectViewInternals(of: UIVisualEffectView()) == nil)
   }
 
-  /// Verifies that no filter is created if the backdrop view has no `gaussianBlur` filter.
-  @Test func applyBackdropFilterAPIChangedNoGaussianBlurFilter() {
-    defer { PlatformViewFilter.resetPreparation() }
+  /// Verifies that no internals are found if the backdrop view has no `gaussianBlur` filter.
+  @Test func failsWithoutAGaussianBlurFilter() throws {
     let visualEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
-    setGaussianBlurFilterValue("notGaussianBlur", forKey: "name", in: visualEffectView)
-    #expect(makeFilter(visualEffectView: visualEffectView) == nil)
+    try #require(
+      setGaussianBlurFilterValue("notGaussianBlur", forKey: "name", in: visualEffectView))
+
+    #expect(VisualEffectViewInternals(of: visualEffectView) == nil)
   }
 
-  /// Verifies that no filter is created if the `gaussianBlur` filter's input radius isn't a number.
-  @Test func applyBackdropFilterAPIChangedInvalidInputRadius() {
-    defer { PlatformViewFilter.resetPreparation() }
+  /// Verifies that no internals are found if the `gaussianBlur` filter's input radius isn't a
+  /// number.
+  @Test func failsIfTheInputRadiusIsNotANumber() throws {
     let visualEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
-    setGaussianBlurFilterValue("invalidInputRadius", forKey: "inputRadius", in: visualEffectView)
-    #expect(makeFilter(visualEffectView: visualEffectView) == nil)
+    try #require(
+      setGaussianBlurFilterValue("invalidInputRadius", forKey: "inputRadius", in: visualEffectView))
+
+    #expect(VisualEffectViewInternals(of: visualEffectView) == nil)
   }
+
+  /// Sets `value` for `key` on the `gaussianBlur` filter of `visualEffectView`'s backdrop view, and
+  /// returns whether the filter was found.
+  private func setGaussianBlurFilterValue(
+    _ value: String, forKey key: String, in visualEffectView: UIVisualEffectView
+  ) -> Bool {
+    guard
+      let backdropView = visualEffectView.subviews.first(where: {
+        classNameOf($0, hasSuffix: "BackdropView")
+      }),
+      let gaussianBlur = backdropView.layer.filters?.compactMap({ $0 as? NSObject }).first(where: {
+        ($0.value(forKey: "name") as? String) == "gaussianBlur"
+      })
+    else {
+      return false
+    }
+    gaussianBlur.setValue(value, forKey: key)
+    return true
+  }
+}
+
+@MainActor
+struct PlatformViewFilterTests {
 
   /// Verifies that the filter clears the background colour of the visual effect subview, and
   /// doesn't keep the `UIVisualEffectView` alive.
@@ -77,21 +106,5 @@ private func classNameOf(_ view: UIView, hasSuffix suffix: String) -> Bool {
       #expect(visualEffectSubviewBackgroundColor == UIColor.clear.cgColor)
     }
     #expect(weakVisualEffectView == nil)
-  }
-
-  /// Sets `value` for `key` on the `gaussianBlur` filter of `visualEffectView`'s backdrop view.
-  private func setGaussianBlurFilterValue(
-    _ value: String, forKey key: String, in visualEffectView: UIVisualEffectView
-  ) {
-    guard
-      let backdropView = visualEffectView.subviews.first(where: {
-        classNameOf($0, hasSuffix: "BackdropView")
-      })
-    else {
-      return
-    }
-    let filters = backdropView.layer.filters?.compactMap { $0 as? NSObject } ?? []
-    let gaussianBlur = filters.first { ($0.value(forKey: "name") as? String) == "gaussianBlur" }
-    gaussianBlur?.setValue(value, forKey: key)
   }
 }

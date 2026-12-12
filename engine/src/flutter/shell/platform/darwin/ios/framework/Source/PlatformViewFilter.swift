@@ -2,33 +2,63 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import InternalFlutterSwiftCommon
 import UIKit
+
+/// The parts of `UIVisualEffectView`'s private view hierarchy that `PlatformViewFilter` modifies.
+///
+/// `UIVisualEffectView` doesn't support a custom blur radius, so `PlatformViewFilter` reaches into
+/// its private view hierarchy to find the Gaussian blur `CAFilter` it uses, and applies a copy of
+/// it with the filter's blur radius.
+struct VisualEffectViewInternals {
+  /// The Gaussian blur `CAFilter` of the backdrop view, which is copied for each filter.
+  let gaussianBlurFilter: NSObject
+
+  /// The index of `_UIVisualEffectBackdropView` in `UIVisualEffectView`'s subviews.
+  let backdropViewIndex: Int
+
+  /// The index of `_UIVisualEffectSubview` in `UIVisualEffectView`'s subviews.
+  let visualEffectSubviewIndex: Int
+
+  /// Finds the Gaussian blur filter and the indices of the subviews to modify in
+  /// `visualEffectView`.
+  ///
+  /// Returns nil if Apple has changed the implementation of `UIVisualEffectView` so that they can't
+  /// be found.
+  @MainActor
+  init?(of visualEffectView: UIVisualEffectView) {
+    var gaussianBlurFilter: NSObject?
+    var backdropViewIndex: Int?
+    var visualEffectSubviewIndex: Int?
+    for (index, view) in visualEffectView.subviews.enumerated() {
+      let className = NSStringFromClass(type(of: view))
+      if className.hasSuffix("BackdropView") {
+        backdropViewIndex = index
+        let filters = view.layer.filters?.compactMap { $0 as? NSObject } ?? []
+        if let filter = filters.first(where: {
+          ($0.value(forKey: "name") as? String) == "gaussianBlur"
+            && $0.value(forKey: "inputRadius") is NSNumber
+        }) {
+          gaussianBlurFilter = filter
+        }
+      } else if className.hasSuffix("VisualEffectSubview") {
+        visualEffectSubviewIndex = index
+      }
+    }
+    guard let gaussianBlurFilter, let backdropViewIndex, let visualEffectSubviewIndex else {
+      return nil
+    }
+    self.gaussianBlurFilter = gaussianBlurFilter
+    self.backdropViewIndex = backdropViewIndex
+    self.visualEffectSubviewIndex = visualEffectSubviewIndex
+  }
+}
 
 /// A blur filter applied to the area behind a platform view.
 ///
 /// This object produces a `backdropFilterView`. To blur a view, add `backdropFilterView` as a
 /// subview of it.
-///
-/// `UIVisualEffectView` doesn't support a custom blur radius, so this reaches into its private view
-/// hierarchy to find the Gaussian blur `CAFilter` it uses, and applies a copy of it with
-/// `blurRadius`. If Apple changes the implementation of `UIVisualEffectView` so that the filter
-/// can't be found, `init` returns nil.
 @MainActor
 final class PlatformViewFilter {
-
-  /// The Gaussian blur `CAFilter` found in `UIVisualEffectView`'s backdrop view, which is copied
-  /// for each filter.
-  private static var gaussianBlurFilter: NSObject?
-
-  /// The index of `_UIVisualEffectBackdropView` in `UIVisualEffectView`'s subviews.
-  private static var indexOfBackdropView: Int?
-
-  /// The index of `_UIVisualEffectSubview` in `UIVisualEffectView`'s subviews.
-  private static var indexOfVisualEffectSubview: Int?
-
-  /// Whether `prepareOnce(_:)` has inspected a `UIVisualEffectView`.
-  private static var preparedOnce = false
 
   /// The rect of the blur effect, in the coordinate system of `backdropFilterView`'s superview.
   let frame: CGRect
@@ -44,6 +74,9 @@ final class PlatformViewFilter {
   /// Whether the clip shape is a rounded superellipse (continuous corner curve).
   let isRoundedSuperellipse: Bool
 
+  /// What this filter modifies in the visual effect views it configures.
+  private let internals: VisualEffectViewInternals
+
   /// The view that `backdropFilterView` returns.
   private var visualEffectView: UIVisualEffectView
 
@@ -53,25 +86,18 @@ final class PlatformViewFilter {
   /// Creates a blur filter that configures `visualEffectView` to blur the area described by
   /// `frame`, `cornerRadius`, and `isRoundedSuperellipse` with `blurRadius`.
   ///
-  /// Returns nil if the implementation of `UIVisualEffectView` has changed in a way that prevents
-  /// setting the blur radius.
-  init?(
+  /// `internals` must have been found in a `UIVisualEffectView` with the same effect as
+  /// `visualEffectView`.
+  init(
     frame: CGRect, blurRadius: CGFloat, cornerRadius: CGFloat, isRoundedSuperellipse: Bool,
-    visualEffectView: UIVisualEffectView
+    visualEffectView: UIVisualEffectView, internals: VisualEffectViewInternals
   ) {
     self.frame = frame
     self.blurRadius = blurRadius
     self.cornerRadius = cornerRadius
     self.isRoundedSuperellipse = isRoundedSuperellipse
     self.visualEffectView = visualEffectView
-
-    Self.prepareOnce(visualEffectView)
-    if !Self.isUIVisualEffectViewImplementationValid {
-      Logger.logError(
-        "Apple's API for UIVisualEffectView changed. Update the implementation to access the "
-          + "gaussianBlur CAFilter.")
-      return nil
-    }
+    self.internals = internals
   }
 
   /// The view that blurs the area behind the platform view.
@@ -85,55 +111,14 @@ final class PlatformViewFilter {
     return visualEffectView
   }
 
-  /// Clears what `prepareOnce(_:)` found, for testing.
-  static func resetPreparation() {
-    preparedOnce = false
-    gaussianBlurFilter = nil
-    indexOfBackdropView = nil
-    indexOfVisualEffectSubview = nil
-  }
-
-  /// Finds the Gaussian blur filter and the indices of the subviews to modify in
-  /// `visualEffectView`, the first time it's called.
-  private static func prepareOnce(_ visualEffectView: UIVisualEffectView) {
-    guard !preparedOnce else {
-      return
-    }
-    for (index, view) in visualEffectView.subviews.enumerated() {
-      let className = NSStringFromClass(type(of: view))
-      if className.hasSuffix("BackdropView") {
-        indexOfBackdropView = index
-        let filters = view.layer.filters?.compactMap { $0 as? NSObject } ?? []
-        if let filter = filters.first(where: {
-          ($0.value(forKey: "name") as? String) == "gaussianBlur"
-            && $0.value(forKey: "inputRadius") is NSNumber
-        }) {
-          gaussianBlurFilter = filter
-        }
-      } else if className.hasSuffix("VisualEffectSubview") {
-        indexOfVisualEffectSubview = index
-      }
-    }
-    preparedOnce = true
-  }
-
-  private static var isUIVisualEffectViewImplementationValid: Bool {
-    indexOfBackdropView != nil && indexOfVisualEffectSubview != nil && gaussianBlurFilter != nil
-  }
-
   /// Configures `visualEffectView` with this filter's parameters, and makes it the
   /// `backdropFilterView`.
   fileprivate func updateVisualEffectView(_ visualEffectView: UIVisualEffectView) {
-    guard let gaussianBlurFilter = Self.gaussianBlurFilter?.copy() as? NSObject,
-      let indexOfBackdropView = Self.indexOfBackdropView,
-      let indexOfVisualEffectSubview = Self.indexOfVisualEffectSubview
-    else {
-      assertionFailure("PlatformViewFilter was used after its preparation was reset.")
-      return
-    }
+    // A copy of a CAFilter is always a CAFilter.
+    let gaussianBlurFilter = internals.gaussianBlurFilter.copy() as! NSObject
     gaussianBlurFilter.setValue(blurRadius, forKey: "inputRadius")
-    visualEffectView.subviews[indexOfBackdropView].layer.filters = [gaussianBlurFilter]
-    visualEffectView.subviews[indexOfVisualEffectSubview].layer.backgroundColor =
+    visualEffectView.subviews[internals.backdropViewIndex].layer.filters = [gaussianBlurFilter]
+    visualEffectView.subviews[internals.visualEffectSubviewIndex].layer.backgroundColor =
       UIColor.clear.cgColor
 
     visualEffectView.frame = frame

@@ -7,12 +7,16 @@ import UIKit
 
 @testable import InternalFlutterSwift
 
-/// Returns a filter for `visualEffectView`, with a 10×10 frame and a blur radius of 5.
+/// Returns a filter for `visualEffectView`, with a 10×10 frame and a blur radius of 5, or nil if
+/// the internals of `visualEffectView` can't be found.
 @MainActor
 private func makeFilter(visualEffectView: UIVisualEffectView) -> PlatformViewFilter? {
-  PlatformViewFilter(
+  guard let internals = VisualEffectViewInternals(of: visualEffectView) else {
+    return nil
+  }
+  return PlatformViewFilter(
     frame: CGRect(x: 0, y: 0, width: 10, height: 10), blurRadius: 5, cornerRadius: 0,
-    isRoundedSuperellipse: false, visualEffectView: visualEffectView)
+    isRoundedSuperellipse: false, visualEffectView: visualEffectView, internals: internals)
 }
 
 @MainActor
@@ -47,7 +51,6 @@ private func makeFilter(visualEffectView: UIVisualEffectView) -> PlatformViewFil
   /// Verifies that the view releases its backdrop filter views when it's released, including
   /// those it has replaced.
   @Test func releasesBackdropFilterSubviewsOnDealloc() throws {
-    PlatformViewFilter.resetPreparation()
     weak var weakVisualEffectView1: UIVisualEffectView?
     weak var weakVisualEffectView2: UIVisualEffectView?
 
