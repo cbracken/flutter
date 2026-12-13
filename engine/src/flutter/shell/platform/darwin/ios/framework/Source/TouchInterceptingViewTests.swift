@@ -125,11 +125,13 @@ struct TouchInterceptingViewTests {
     embeddedView: UIView = UIView(),
     flutterViewController: FakeFlutterViewController? = nil,
     blockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy =
-      FlutterPlatformViewGestureRecognizersBlockingPolicyEager
+      FlutterPlatformViewGestureRecognizersBlockingPolicyEager,
+    resetsWebViewGestureRecognizers: Bool = true
   ) -> TouchInterceptingView {
     TouchInterceptingView(
       embeddedView: embeddedView, flutterViewControllerProvider: { flutterViewController },
-      gestureRecognizersBlockingPolicy: blockingPolicy)
+      gestureRecognizersBlockingPolicy: blockingPolicy,
+      resetsWebViewGestureRecognizers: resetsWebViewGestureRecognizers)
   }
 
   /// Verifies that the view's accessibility container is `flutterAccessibilityContainer`.
@@ -389,6 +391,23 @@ struct TouchInterceptingViewTests {
     }
     for recognizer in hierarchy.touchEventsRecognizers {
       #expect(recognizer.isEnabledChanges == [false, true])
+    }
+  }
+
+  /// Verifies that the iOS 26 web view workaround can be turned off, as the
+  /// `FLTDisableWebViewGestureReset` Info.plist key does.
+  @Test(.enabled(if: isWebViewTouchEventsRecognizerResetNeeded, "Only iOS 26.0 to 26.3 need it."))
+  func blockGestureDoesNotResetTouchEventsRecognizersWhenTheWorkaroundIsOff() {
+    var hierarchy = RecognizerHierarchy()
+    let root = hierarchy.add(makeEmptyWebView(), hasTouchEventsRecognizer: true)
+    hierarchy.add(to: root, hasTouchEventsRecognizer: true)
+    let view = makeTouchInterceptingView(
+      embeddedView: root, resetsWebViewGestureRecognizers: false)
+
+    view.blockGesture()
+
+    for recognizer in hierarchy.touchEventsRecognizers {
+      #expect(recognizer.isEnabledChanges.isEmpty)
     }
   }
 

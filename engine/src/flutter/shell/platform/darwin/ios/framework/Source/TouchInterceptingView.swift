@@ -37,19 +37,28 @@ final class TouchInterceptingView: UIView {
   /// accepts or rejects the gesture.
   private let delayingRecognizer: DelayingGestureRecognizer
 
+  /// Whether `blockGesture()` resets the touch events recognizers of web views on iOS 26.0 to 26.3.
+  /// See `applyWebViewWorkarounds()`.
+  private let resetsWebViewGestureRecognizers: Bool
+
   /// Creates a view that wraps `embeddedView` and handles its gestures according to
   /// `blockingPolicy`.
   ///
   /// Touches are forwarded to the view controller that `flutterViewControllerProvider` returns.
+  /// `resetsWebViewGestureRecognizers` defaults to whether the app's Info.plist allows the iOS 26
+  /// web view workaround.
   init(
     embeddedView: UIView,
     flutterViewControllerProvider: @escaping FlutterViewControllerProvider,
     gestureRecognizersBlockingPolicy blockingPolicy:
-      FlutterPlatformViewGestureRecognizersBlockingPolicy
+      FlutterPlatformViewGestureRecognizersBlockingPolicy,
+    resetsWebViewGestureRecognizers: Bool = !TouchInterceptingView
+      .infoPlistDisablesWebViewGestureReset
   ) {
     self.embeddedView = embeddedView
     self.flutterViewControllerProvider = flutterViewControllerProvider
     self.blockingPolicy = blockingPolicy
+    self.resetsWebViewGestureRecognizers = resetsWebViewGestureRecognizers
     let forwardingRecognizer = ForwardingGestureRecognizer(
       flutterViewControllerProvider: flutterViewControllerProvider)
     delayingRecognizer = DelayingGestureRecognizer(forwardingRecognizer: forwardingRecognizer)
@@ -190,7 +199,7 @@ extension TouchInterceptingView {
       // one searching for a TouchEventsGestureRecognizer inside the web view. Once found, disable
       // and immediately reenable it to reset its state.
       // TODO(hellohuanlin): remove this flag after it is battle tested.
-      if !isWebViewGestureResetDisabled {
+      if resetsWebViewGestureRecognizers {
         searchAndFixWebView(embeddedView)
       }
     } else if #available(iOS 18.2, *) {
@@ -206,7 +215,7 @@ extension TouchInterceptingView {
 
   /// Whether the app disables the iOS 26 web view gesture reset workaround, with the
   /// `FLTDisableWebViewGestureReset` Info.plist key.
-  private var isWebViewGestureResetDisabled: Bool {
+  static var infoPlistDisablesWebViewGestureReset: Bool {
     let value = Bundle.main.object(forInfoDictionaryKey: "FLTDisableWebViewGestureReset")
     return (value as? NSNumber)?.boolValue ?? (value as? NSString)?.boolValue ?? false
   }
