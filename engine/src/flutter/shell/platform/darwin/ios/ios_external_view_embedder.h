@@ -10,7 +10,6 @@
 
 #include "flutter/flow/embedded_views.h"
 #include "flutter/fml/task_runner.h"
-#import "flutter/shell/platform/darwin/ios/framework/Source/FlutterPlatformViews_Internal.h"
 #include "flutter/shell/platform/darwin/ios/framework/Source/overlay_layer_pool.h"
 #import "flutter/shell/platform/darwin/ios/ios_context.h"
 
