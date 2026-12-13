@@ -3681,35 +3681,6 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
                               CreateTestSurfaceFrame());
 }
 
-- (void)testSubmitFrameReusesOverlayViewsAcrossFrames {
-  FlutterEngine* engine = [self createRunningEngine];
-  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      [self createOverlayTestControllerWithFlutterView:flutterView];
-  std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
-      std::make_unique<flutter::IOSExternalViewEmbedder>(
-          flutterPlatformViewsController, engine.platformView->GetIosContext(),
-          GetCurrentThreadTaskRunner(), GetCurrentThreadTaskRunner());
-
-  [self submitOverlayFrameWithEmbedder:embedder.get()
-                           flutterView:flutterView
-                      devicePixelRatio:2.0
-                          paintOverlay:YES];
-  UIView* clippingView = FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]");
-  XCTAssertNotNil(clippingView);
-  CALayer* overlayLayer = OverlayLayerForClippingView(clippingView);
-  XCTAssertNotNil(overlayLayer);
-
-  // Verify that the next frame displays the same overlay layer in the same views.
-  [self submitOverlayFrameWithEmbedder:embedder.get()
-                           flutterView:flutterView
-                      devicePixelRatio:2.0
-                          paintOverlay:YES];
-  XCTAssertEqual(FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]"),
-                 clippingView);
-  XCTAssertEqual(OverlayLayerForClippingView(clippingView), overlayLayer);
-}
-
 - (void)testSubmitFrameAddsAndRemovesOverlay {
   FlutterEngine* engine = [self createRunningEngine];
   FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
@@ -3757,41 +3728,6 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
   XCTAssertEqual(OverlayLayerForClippingView(newClippingView), overlayLayer);
 }
 
-- (void)testOverlayLayerFillsFlutterViewWithoutAnimating {
-  FlutterEngine* engine = [self createRunningEngine];
-  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      [self createOverlayTestControllerWithFlutterView:flutterView];
-  std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
-      std::make_unique<flutter::IOSExternalViewEmbedder>(
-          flutterPlatformViewsController, engine.platformView->GetIosContext(),
-          GetCurrentThreadTaskRunner(), GetCurrentThreadTaskRunner());
-
-  // Verify that the overlay layer is the size of the Flutter view, and that setting its frame isn't
-  // animated.
-  [self submitOverlayFrameWithEmbedder:embedder.get()
-                           flutterView:flutterView
-                      devicePixelRatio:2.0
-                          paintOverlay:YES];
-  UIView* clippingView = FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]");
-  UIView* overlayView = clippingView.subviews.firstObject;
-  CALayer* overlayLayer = OverlayLayerForClippingView(clippingView);
-  XCTAssertTrue(CGRectEqualToRect(overlayView.bounds, flutterView.bounds));
-  XCTAssertTrue(CGRectEqualToRect(overlayLayer.frame, overlayView.bounds));
-  XCTAssertNil(overlayLayer.animationKeys);
-
-  // Resize the Flutter view, as on rotation.
-  // Verify that the overlay layer is resized with it, and that the resize isn't animated.
-  flutterView.frame = CGRectMake(0, 0, 400, 600);
-  [self submitOverlayFrameWithEmbedder:embedder.get()
-                           flutterView:flutterView
-                      devicePixelRatio:2.0
-                          paintOverlay:YES];
-  XCTAssertTrue(CGRectEqualToRect(overlayView.bounds, flutterView.bounds));
-  XCTAssertTrue(CGRectEqualToRect(overlayLayer.frame, overlayView.bounds));
-  XCTAssertNil(overlayLayer.animationKeys);
-}
-
 - (void)testOverlayLayerMatchesFlutterViewPixelFormat {
   FlutterEngine* engine = [self createRunningEngine];
   FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
@@ -3821,28 +3757,6 @@ static FlutterView* CreateOverlayTestFlutterView(FlutterEngine* engine) {
   XCTAssertNotNil(overlayLayer);
   XCTAssertEqual(overlayLayer.pixelFormat, MTLPixelFormatRGBA16Float);
   XCTAssertNotNil((__bridge id)overlayLayer.colorspace);
-}
-
-- (void)testOverlayLayerContentsScaleIsDevicePixelRatio {
-  FlutterEngine* engine = [self createRunningEngine];
-  FlutterView* flutterView = CreateOverlayTestFlutterView(engine);
-  FlutterPlatformViewsController* flutterPlatformViewsController =
-      [self createOverlayTestControllerWithFlutterView:flutterView];
-  std::unique_ptr<flutter::ExternalViewEmbedder> embedder =
-      std::make_unique<flutter::IOSExternalViewEmbedder>(
-          flutterPlatformViewsController, engine.platformView->GetIosContext(),
-          GetCurrentThreadTaskRunner(), GetCurrentThreadTaskRunner());
-
-  // Verify that the overlay layer's scale is the frame's device pixel ratio, not the screen's.
-  [self submitOverlayFrameWithEmbedder:embedder.get()
-                           flutterView:flutterView
-                      devicePixelRatio:3.0
-                          paintOverlay:YES];
-  CALayer* overlayLayer = OverlayLayerForClippingView(
-      FindSubviewWithIdentifier(flutterView, @"platform_view[0].overlay[0]"));
-  XCTAssertNotNil(overlayLayer);
-  XCTAssertEqual(overlayLayer.contentsScale, 3.0);
-  XCTAssertEqual(overlayLayer.rasterizationScale, 3.0);
 }
 
 // The raster thread must not wait on the platform thread to create overlay layers. The platform

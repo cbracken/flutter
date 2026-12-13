@@ -299,6 +299,7 @@ if (enable_ios_unittests) {
       "framework/Source/FakeUIPressProxy.swift",
       "framework/Source/ForwardingGestureRecognizerTests.swift",
       "framework/Source/LaunchEngineTests.swift",
+      "framework/Source/OverlayViewsTests.swift",
       "framework/Source/PlatformViewFilterTests.swift",
       "framework/Source/PlatformViewMutatorTests.swift",
       "framework/Source/PlatformViewsControllerTests.swift",

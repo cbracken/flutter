@@ -315,4 +315,40 @@ struct PlatformViewsControllerTests {
     #expect(controller.firstResponderPlatformViewId == 42)
     #expect(controller.firstResponderPlatformViewIdForObjC() == 42)
   }
+
+  /// Verifies that a frame's overlay is added to the Flutter view above its platform view, and that
+  /// its views are removed once a frame reports its layer as unused.
+  @Test func presentOrdersOverlaysAbovePlatformViewsAndRemovesUnusedOnes() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    let platformViewRoot = try #require(
+      controller.flutterTouchInterceptingView(forId: 0)?.superview)
+    let layer = PlatformViewLayer(
+      viewId: 0, boundingRect: CGRect(x: 20, y: 20, width: 200, height: 200),
+      size: CGSize(width: 200, height: 200), mutations: [])
+    let overlayLayer = CALayer()
+    let overlay = PlatformViewOverlay(
+      layer: overlayLayer, rect: CGRect(x: 40, y: 40, width: 60, height: 60))
+    var presentCount = 0
+
+    controller.present(
+      PlatformViewFrame(
+        layers: [layer], overlays: [0: overlay], unusedOverlayLayers: [], devicePixelRatio: 2,
+        present: { presentCount += 1 }))
+
+    #expect(presentCount == 1)
+    let overlayClippingView = try #require(flutterView.subviews.last)
+    #expect(flutterView.subviews == [platformViewRoot, overlayClippingView])
+    #expect(overlayClippingView.accessibilityIdentifier == "platform_view[0].overlay[0]")
+
+    controller.present(
+      PlatformViewFrame(
+        layers: [layer], overlays: [:], unusedOverlayLayers: [overlayLayer], devicePixelRatio: 2,
+        present: {}))
+
+    #expect(flutterView.subviews == [platformViewRoot])
+    #expect(overlayLayer.superlayer == nil)
+  }
 }
