@@ -167,49 +167,11 @@ final class PlatformViewMutator {
       case .opacity(let opacity):
         embeddedView.alpha = opacity * embeddedView.alpha
       case .backdropFilter(let rect, let blurSigmaX, _):
-        if case .unsupported = blurSupport {
-          break
-        }
-        // `filterRect` is in global coordinates. We need to convert to local space.
-        let filterRect = rect.inPoints(devicePixelRatio: devicePixelRatio)
-        // `filterRect` represents the rect that should be filtered inside the `flutterView`.
-        // The `PlatformViewFilter` needs the frame inside the `clipView` that needs to be
-        // filtered.
-        let intersection = filterRect.intersection(clipView.frame)
-        guard !intersection.isNull else {
-          break
-        }
-        let frameInClipView = flutterView.convert(intersection, to: clipView)
-        // sigma_x is arbitrarily chosen as the radius value because Quartz sets
-        // sigma_x and sigma_y equal to each other. DlBlurImageFilter's Tile Mode
-        // is not supported in Quartz's gaussianBlur CAFilter, so it is not used
-        // to blur the PlatformView.
-        let blurRadius = blurSigmaX
-        let visualEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
-        // The visual effect shouldn't swallow touches.
-        // See: https://github.com/flutter/flutter/issues/191203
-        visualEffectView.isUserInteractionEnabled = false
-
-        // TODO(https://github.com/flutter/flutter/issues/179126)
-        // If there are multiple clips, this uses the innermost to decide whether it's a rounded
-        // superellipse. The assumption is that the innermost is the tightest.
-        let innermostClip = pendingClipRRects.last
-        let cornerRadius = innermostClip?.cornerRadius ?? 0
-        let isRoundedSuperellipse = innermostClip?.isRoundedSuperellipse ?? false
-        pendingClipRRects.removeAll()
-        visualEffectView.layer.cornerRadius = cornerRadius
-        visualEffectView.layer.cornerCurve = isRoundedSuperellipse ? .continuous : .circular
-        visualEffectView.clipsToBounds = true
-
-        if let internals = visualEffectViewInternals(for: visualEffectView) {
-          blurFilters.append(
-            PlatformViewFilter(
-              frame: frameInClipView,
-              blurRadius: blurRadius,
-              cornerRadius: cornerRadius,
-              isRoundedSuperellipse: isRoundedSuperellipse,
-              visualEffectView: visualEffectView,
-              internals: internals))
+        if let filter = makeBlurFilter(
+          rect: rect, blurSigmaX: blurSigmaX, clipView: clipView, flutterView: flutterView,
+          devicePixelRatio: devicePixelRatio, pendingClipRRects: &pendingClipRRects)
+        {
+          blurFilters.append(filter)
         }
       case .backdropClipRect:
         // The frame already handles cropping into the rect so this can
@@ -248,6 +210,61 @@ final class PlatformViewMutator {
       transformMatrix, CATransform3DMakeTranslation(-origin.x, -origin.y, 0))
 
     embeddedView.layer.transform = transformMatrix
+  }
+
+  /// Returns the blur filter for a backdrop filter mutation with `rect` and `blurSigmaX`, or nil if
+  /// blur filters can't be applied or `rect` doesn't overlap `clipView`.
+  ///
+  /// The innermost of `pendingClipRRects` sets the filter's corners. A filter that is created
+  /// consumes them.
+  private func makeBlurFilter(
+    rect: CGRect, blurSigmaX: Double, clipView: ChildClippingView, flutterView: UIView,
+    devicePixelRatio: CGFloat, pendingClipRRects: inout [PendingRoundedRectClip]
+  ) -> PlatformViewFilter? {
+    if case .unsupported = blurSupport {
+      return nil
+    }
+    // `filterRect` is in global coordinates. We need to convert to local space.
+    let filterRect = rect.inPoints(devicePixelRatio: devicePixelRatio)
+    // `filterRect` represents the rect that should be filtered inside the `flutterView`.
+    // The `PlatformViewFilter` needs the frame inside the `clipView` that needs to be
+    // filtered.
+    let intersection = filterRect.intersection(clipView.frame)
+    guard !intersection.isNull else {
+      return nil
+    }
+    let frameInClipView = flutterView.convert(intersection, to: clipView)
+    // sigma_x is arbitrarily chosen as the radius value because Quartz sets
+    // sigma_x and sigma_y equal to each other. DlBlurImageFilter's Tile Mode
+    // is not supported in Quartz's gaussianBlur CAFilter, so it is not used
+    // to blur the PlatformView.
+    let blurRadius = blurSigmaX
+    let visualEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
+    // The visual effect shouldn't swallow touches.
+    // See: https://github.com/flutter/flutter/issues/191203
+    visualEffectView.isUserInteractionEnabled = false
+
+    // TODO(https://github.com/flutter/flutter/issues/179126)
+    // If there are multiple clips, this uses the innermost to decide whether it's a rounded
+    // superellipse. The assumption is that the innermost is the tightest.
+    let innermostClip = pendingClipRRects.last
+    let cornerRadius = innermostClip?.cornerRadius ?? 0
+    let isRoundedSuperellipse = innermostClip?.isRoundedSuperellipse ?? false
+    pendingClipRRects.removeAll()
+    visualEffectView.layer.cornerRadius = cornerRadius
+    visualEffectView.layer.cornerCurve = isRoundedSuperellipse ? .continuous : .circular
+    visualEffectView.clipsToBounds = true
+
+    guard let internals = visualEffectViewInternals(for: visualEffectView) else {
+      return nil
+    }
+    return PlatformViewFilter(
+      frame: frameInClipView,
+      blurRadius: blurRadius,
+      cornerRadius: cornerRadius,
+      isRoundedSuperellipse: isRoundedSuperellipse,
+      visualEffectView: visualEffectView,
+      internals: internals)
   }
 
   /// Returns what blur filters modify in visual effect views like `visualEffectView`, or nil if
