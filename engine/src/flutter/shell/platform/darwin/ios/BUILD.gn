@@ -77,6 +77,7 @@ source_set("InternalFlutterSwift") {
     "framework/Source/CATransform3D+DevicePixelRatio.swift",
     "framework/Source/CGRect+DevicePixelRatio.swift",
     "framework/Source/CGSize+DevicePixelRatio.swift",
+    "framework/Source/ChildClippingView.swift",
     "framework/Source/ClippingMaskView.swift",
     "framework/Source/ConnectionCollection.swift",
     "framework/Source/DisplayLinkManager.swift",
