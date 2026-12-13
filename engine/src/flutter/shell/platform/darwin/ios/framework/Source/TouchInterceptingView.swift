@@ -134,6 +134,40 @@ final class TouchInterceptingView: UIView {
     }
   }
 
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    // Consult the framework on whether the touch should be handled by the platform view.
+    // If not, Flutter UI covers the platform view here, so hit-testing continues behind it.
+    // If so, the touch should continue to the standard hit-testing (through super), allowing the
+    // touch to be delivered to the underlying native platform view or one of its subviews.
+    guard let flutterViewController = flutterViewControllerProvider(),
+      flutterViewController.platformViewShouldAcceptTouch(
+        atTouchBeganLocation: convert(point, to: flutterViewController.view))
+    else {
+      return nil
+    }
+    return super.hitTest(point, with: event)
+  }
+
+  // This view consumes touches rather than passing them up to its superview, so the touch event
+  // methods don't call super.
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
+
+  // `accessibilityContainer` isn't declared publicly on `UIView`, so this overrides it by selector.
+  @objc func accessibilityContainer() -> Any? {
+    flutterAccessibilityContainer
+  }
+}
+
+// MARK: - Web view workarounds
+
+extension TouchInterceptingView {
+
   /// Works around web views whose links aren't tappable after `blockGesture()` ends the delaying
   /// recognizer.
   private func applyWebViewWorkarounds() {
@@ -217,35 +251,6 @@ final class TouchInterceptingView: UIView {
       searchAndFixWebViewGestureRecognizer(subview)
     }
   }
-
-  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    // Consult the framework on whether the touch should be handled by the platform view.
-    // If not, Flutter UI covers the platform view here, so hit-testing continues behind it.
-    // If so, the touch should continue to the standard hit-testing (through super), allowing the
-    // touch to be delivered to the underlying native platform view or one of its subviews.
-    guard let flutterViewController = flutterViewControllerProvider(),
-      flutterViewController.platformViewShouldAcceptTouch(
-        atTouchBeganLocation: convert(point, to: flutterViewController.view))
-    else {
-      return nil
-    }
-    return super.hitTest(point, with: event)
-  }
-
-  // This view consumes touches rather than passing them up to its superview, so the touch event
-  // methods don't call super.
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
-
-  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
-
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
-
-  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
-
-  // `accessibilityContainer` isn't declared publicly on `UIView`, so this overrides it by selector.
-  @objc func accessibilityContainer() -> Any? {
-    flutterAccessibilityContainer
-  }
 }
 
 /// A gesture recognizer that delays touch events from being dispatched to the responder chain
@@ -255,7 +260,7 @@ final class TouchInterceptingView: UIView {
 /// method channel call). This is how the framework delays or prevents the embedded view from
 /// receiving a touch sequence.
 @objc(FlutterDelayingGestureRecognizer)
-final class DelayingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class DelayingGestureRecognizer: UIGestureRecognizer {
 
   /// Whether to set the state to ended in the next `touchesEnded`.
   @objc var shouldEndInNextTouchesEnded = false
@@ -274,22 +279,6 @@ final class DelayingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerD
     delaysTouchesBegan = true
     delaysTouchesEnded = true
     delegate = self
-  }
-
-  func gestureRecognizer(
-    _ gestureRecognizer: UIGestureRecognizer,
-    shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-  ) -> Bool {
-    // The forwarding gesture recognizer should always get all touch events, so it should not be
-    // required to fail by any other gesture recognizer.
-    otherGestureRecognizer !== forwardingRecognizer && otherGestureRecognizer !== self
-  }
-
-  func gestureRecognizer(
-    _ gestureRecognizer: UIGestureRecognizer,
-    shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
-  ) -> Bool {
-    otherGestureRecognizer === self
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -312,6 +301,24 @@ final class DelayingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerD
   }
 }
 
+extension DelayingGestureRecognizer: UIGestureRecognizerDelegate {
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    // The forwarding gesture recognizer should always get all touch events, so it should not be
+    // required to fail by any other gesture recognizer.
+    otherGestureRecognizer !== forwardingRecognizer && otherGestureRecognizer !== self
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    otherGestureRecognizer === self
+  }
+}
+
 /// A gesture recognizer that forwards touches to the Flutter view.
 ///
 /// While `DelayingGestureRecognizer` prevents touches from reaching the responder chain, they
@@ -322,7 +329,7 @@ final class DelayingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerD
 /// recognizer, which sends them up the responder chain. Since the embedded view handles them, they
 /// don't reach the framework in this phase either, so this recognizer also dispatches them to the
 /// Flutter view.
-final class ForwardingGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class ForwardingGestureRecognizer: UIGestureRecognizer {
 
   /// Returns the view controller to dispatch each touch sequence to.
   private let flutterViewControllerProvider: FlutterViewControllerProvider
@@ -407,7 +414,9 @@ final class ForwardingGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
       (view as? TouchInterceptingView)?.forceResetForwardingGestureRecognizerState()
     }
   }
+}
 
+extension ForwardingGestureRecognizer: UIGestureRecognizerDelegate {
   func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer,
     shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
