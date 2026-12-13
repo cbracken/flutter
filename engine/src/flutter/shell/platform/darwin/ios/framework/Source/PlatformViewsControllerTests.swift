@@ -24,18 +24,19 @@ private final class FakePlatformView: NSObject, FlutterPlatformView {
   }
 }
 
-/// A factory that creates platform views whose `view` is the view it was created with.
+/// A factory that creates platform views whose `view` is the view it was created with, or a new
+/// view for each platform view if it was created without one.
 private final class FakePlatformViewFactory: NSObject, FlutterPlatformViewFactory {
-  private let view: UIView
+  private let view: UIView?
 
-  init(view: UIView) {
+  init(view: UIView? = nil) {
     self.view = view
   }
 
   func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?)
     -> FlutterPlatformView
   {
-    FakePlatformView(view: view)
+    FakePlatformView(view: view ?? UIView())
   }
 }
 
@@ -70,10 +71,10 @@ private func makeController(
 }
 
 /// Returns a controller with a factory registered for `fakeViewType` that creates platform views
-/// whose `view` is `view`, or a new view if `view` is nil.
+/// whose `view` is `view`, or a new view for each platform view if `view` is nil.
 @MainActor
 private func makeController(view: UIView? = nil) -> PlatformViewsController {
-  makeController(factory: FakePlatformViewFactory(view: view ?? UIView()))
+  makeController(factory: FakePlatformViewFactory(view: view))
 }
 
 /// Sends the `flutter/platform_views` method call `method` to `controller`, and returns the result.
@@ -125,6 +126,34 @@ enum InvalidViewTypeArgument: CaseIterable {
     }
     return arguments
   }
+}
+
+/// The device pixel ratio of the frames that the tests present.
+private let testDevicePixelRatio: CGFloat = 2
+
+/// Returns a layer for platform view `viewId` that is 100×100 points, `offset` points from the
+/// Flutter view's origin on both axes.
+///
+/// The layer is in physical pixels at `testDevicePixelRatio`, and starts with the scale by the
+/// device pixel ratio that the layer tree always pushes.
+private func makeLayer(viewId: Int64, offset: CGFloat = 0) -> PlatformViewLayer {
+  let boundingRect = CGRect(x: offset, y: offset, width: 100, height: 100).inPixels(
+    devicePixelRatio: testDevicePixelRatio)
+  return PlatformViewLayer(
+    viewId: viewId, boundingRect: boundingRect, size: boundingRect.size,
+    mutations: [
+      .transform(.pointsToPixels(devicePixelRatio: testDevicePixelRatio)),
+      .transform(CATransform3DMakeTranslation(offset, offset, 0)),
+    ])
+}
+
+/// Presents a frame with `layers` and no overlays to `controller`.
+@MainActor
+private func present(_ layers: [PlatformViewLayer], to controller: PlatformViewsController) {
+  controller.present(
+    PlatformViewFrame(
+      layers: layers, overlays: [:], unusedOverlayLayers: [],
+      devicePixelRatio: testDevicePixelRatio, present: {}))
 }
 
 /// Tests the `flutter/platform_views` method call handling of `PlatformViewsController`.
@@ -392,5 +421,205 @@ struct PlatformViewsControllerTests {
 
     #expect(flutterView.subviews == [platformViewRoot])
     #expect(overlayLayer.superlayer == nil)
+  }
+
+  // MARK: - Frames
+
+  /// Verifies that a platform view is composited in its first frame, isn't recomposited when its
+  /// layer is unchanged, and is recomposited when its layer changes.
+  @Test func presentRecompositesOnlyViewsWhoseLayersChanged() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+    let touchInterceptor = try #require(controller.flutterTouchInterceptingView(forId: 0))
+    #expect(touchInterceptor.alpha == 1)
+    // Compositing resets the interceptor's alpha to 1, so a different alpha shows whether the view
+    // was recomposited.
+    touchInterceptor.alpha = 0.5
+
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+    #expect(touchInterceptor.alpha == 0.5)
+
+    present([makeLayer(viewId: 0, offset: 20)], to: controller)
+    #expect(touchInterceptor.alpha == 1)
+    let view = try #require(controller.platformView(forId: 0))
+    #expect(
+      view.convert(view.bounds, to: flutterView) == CGRect(x: 20, y: 20, width: 100, height: 100))
+  }
+
+  /// Verifies that a platform view recreated with the ID of a disposed one is composited, even when
+  /// its layer is the same as the disposed view's.
+  @Test func presentCompositesARecreatedViewWithTheSameId() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+    let firstRootView = try #require(controller.flutterTouchInterceptingView(forId: 0)?.superview)
+
+    // Dispose the view, present a frame without it, then recreate it with the same ID.
+    #expect(send("dispose", 0, to: controller) == nil)
+    present([], to: controller)
+    #expect(firstRootView.superview == nil)
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+
+    let view = try #require(controller.platformView(forId: 0))
+    #expect(
+      view.convert(view.bounds, to: flutterView) == CGRect(x: 10, y: 10, width: 100, height: 100))
+  }
+
+  /// Verifies that a platform view missing from a frame is removed from the Flutter view without
+  /// being recomposited, and is recomposited in the next frame that includes it, even when its layer
+  /// is unchanged.
+  @Test func presentRecompositesAViewAbsentFromThePreviousFrame() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+    let touchInterceptor = try #require(controller.flutterTouchInterceptingView(forId: 0))
+    touchInterceptor.alpha = 0.5
+
+    present([], to: controller)
+    #expect(touchInterceptor.superview?.superview == nil)
+    #expect(touchInterceptor.alpha == 0.5)
+
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+    #expect(touchInterceptor.alpha == 1)
+  }
+
+  /// Verifies that platform views are recomposited after the Flutter view changes, even when their
+  /// layers are unchanged.
+  @Test func presentRecompositesViewsWhenTheFlutterViewChanges() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+    let touchInterceptor = try #require(controller.flutterTouchInterceptingView(forId: 0))
+    touchInterceptor.alpha = 0.5
+
+    let otherFlutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = otherFlutterView
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+
+    #expect(touchInterceptor.alpha == 1)
+  }
+
+  /// Verifies that platform views are ordered in the Flutter view by the composition order, which
+  /// can change between frames.
+  @Test func presentOrdersPlatformViewsByTheCompositionOrder() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    #expect(send("create", createArguments(id: 1), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    let rootView0 = try #require(controller.flutterTouchInterceptingView(forId: 0)?.superview)
+    let rootView1 = try #require(controller.flutterTouchInterceptingView(forId: 1)?.superview)
+
+    present([makeLayer(viewId: 0), makeLayer(viewId: 1)], to: controller)
+    #expect(flutterView.subviews == [rootView0, rootView1])
+
+    // The same order again leaves the views in place.
+    present([makeLayer(viewId: 0), makeLayer(viewId: 1)], to: controller)
+    #expect(flutterView.subviews == [rootView0, rootView1])
+
+    present([makeLayer(viewId: 1), makeLayer(viewId: 0)], to: controller)
+    #expect(flutterView.subviews == [rootView1, rootView0])
+  }
+
+  /// Verifies that a platform view disposed of while it's still in the composition order is only
+  /// disposed of once a frame leaves it out.
+  @Test func disposeOfAViewInTheCompositionOrderWaitsUntilAFrameLeavesItOut() {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    #expect(send("create", createArguments(id: 1), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+
+    #expect(send("dispose", 0, to: controller) == nil)
+    present([makeLayer(viewId: 0), makeLayer(viewId: 1)], to: controller)
+    #expect(controller.previousCompositionOrder == [0, 1])
+    #expect(controller.platformView(forId: 0) != nil)
+    #expect(controller.platformView(forId: 1) != nil)
+
+    present([makeLayer(viewId: 1)], to: controller)
+    #expect(controller.previousCompositionOrder == [1])
+    #expect(controller.platformView(forId: 0) == nil)
+    #expect(controller.platformView(forId: 1) != nil)
+  }
+
+  // MARK: - Reset
+
+  /// Verifies that reset removes the platform views from the Flutter view, and leaves its other
+  /// subviews.
+  @Test func resetRemovesOnlyPlatformViews() throws {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 2), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    present([makeLayer(viewId: 2, offset: 100)], to: controller)
+    let rootView = try #require(controller.flutterTouchInterceptingView(forId: 2)?.superview)
+    try #require(rootView.superview === flutterView)
+    let otherView = UIView()
+    flutterView.addSubview(otherView)
+
+    controller.reset()
+
+    #expect(rootView.superview == nil)
+    #expect(flutterView.subviews == [otherView])
+  }
+
+  /// Verifies that reset releases the platform views, including ones that were never presented.
+  @Test func resetReleasesThePlatformViews() {
+    let controller = makeController()
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    weak var weakView: UIView?
+
+    autoreleasepool {
+      #expect(send("create", createArguments(id: 2), to: controller) == nil)
+      weakView = controller.platformView(forId: 2)
+      #expect(weakView != nil)
+      controller.reset()
+    }
+
+    #expect(weakView == nil)
+  }
+
+  /// Verifies that reset clears the previous composition order.
+  @Test func resetClearsThePreviousCompositionOrder() {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 2), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    present([makeLayer(viewId: 2, offset: 100)], to: controller)
+    #expect(controller.previousCompositionOrder == [2])
+
+    controller.reset()
+
+    #expect(controller.previousCompositionOrder.isEmpty)
+  }
+
+  /// Verifies that reset discards pending disposals, so that the next frame doesn't dispose of a
+  /// view created with the same ID after the reset.
+  @Test func resetDiscardsPendingDisposals() {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    present([makeLayer(viewId: 0, offset: 10)], to: controller)
+
+    #expect(send("dispose", 0, to: controller) == nil)
+    controller.reset()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+    present([], to: controller)
+
+    #expect(controller.platformView(forId: 0) != nil)
   }
 }

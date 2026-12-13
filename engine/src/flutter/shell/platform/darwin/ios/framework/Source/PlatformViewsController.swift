@@ -338,7 +338,6 @@ extension PlatformViewsController {
   /// Returns the `FlutterPlatformView`'s `view` object associated with the view ID.
   ///
   /// Returns nil if there is no platform view with the provided ID.
-  @objc(platformViewForId:)
   func platformView(forId viewId: Int64) -> UIView? {
     flutterTouchInterceptingView(forId: viewId)?.embeddedView
   }
