@@ -41,9 +41,10 @@ final class PlatformViewOverlay: NSObject, @unchecked Sendable {
 ///
 /// The raster thread builds each frame from the layer data produced by the engine, and hands it to
 /// `[FlutterPlatformViewsController presentFrame:]` on the platform thread. That method updates the
-/// platform views and overlays from this frame and calls `present`.
+/// platform views and overlays from this frame and calls `present()`.
 ///
-/// Instances are immutable, so they're safe to hand from the raster thread to the platform thread.
+/// Instances are safe to hand from the raster thread to the platform thread. Apart from whether
+/// `present()` has been called, which only the platform thread reads and writes, they're immutable.
 @objc(FlutterPlatformViewFrame)
 final class PlatformViewFrame: NSObject, @unchecked Sendable {
 
@@ -66,11 +67,10 @@ final class PlatformViewFrame: NSObject, @unchecked Sendable {
   let devicePixelRatio: CGFloat
 
   /// Presents the Flutter content of the frame.
-  ///
-  /// `IOSExternalViewEmbedder` encodes the GPU work for the frame's surfaces before it builds the
-  /// frame, and this closure presents them. `FlutterPlatformViewsController` calls it in the same
-  /// `CATransaction` in which it updates the platform views and overlays.
-  let present: () -> Void
+  private let presentContent: () -> Void
+
+  /// Whether `present()` has been called.
+  private var isPresented = false
 
   @objc(initWithLayers:overlays:unusedOverlayLayers:devicePixelRatio:present:)
   init(
@@ -81,6 +81,23 @@ final class PlatformViewFrame: NSObject, @unchecked Sendable {
     self.overlays = overlays
     self.unusedOverlayLayers = unusedOverlayLayers
     self.devicePixelRatio = devicePixelRatio
-    self.present = present
+    presentContent = present
+  }
+
+  /// Presents the Flutter content of the frame.
+  ///
+  /// `IOSExternalViewEmbedder` encodes the GPU work for the frame's surfaces before it builds the
+  /// frame, and the closure passed to `init` submits them. `FlutterPlatformViewsController` calls
+  /// this method in the same `CATransaction` in which it updates the platform views and overlays.
+  ///
+  /// This method must be called at most once, on the platform thread, since submitting the same
+  /// surfaces twice is an error. Later calls do nothing.
+  func present() {
+    assert(!isPresented, "A platform view frame was presented more than once.")
+    guard !isPresented else {
+      return
+    }
+    isPresented = true
+    presentContent()
   }
 }
