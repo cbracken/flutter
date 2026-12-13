@@ -56,8 +56,6 @@ final class PlatformViewsController: NSObject {
   /// The views that display the frames' overlay layers.
   private let overlayViews = OverlayViews()
 
-  private weak var _flutterView: UIView?
-
   @objc override init() {
     super.init()
   }
@@ -66,18 +64,12 @@ final class PlatformViewsController: NSObject {
   ///
   /// `FlutterViewController` sets this when its surface appears, and sets it to nil when the surface
   /// is destroyed.
-  @objc var flutterView: UIView? {
-    get {
+  @objc weak var flutterView: UIView? {
+    didSet {
       assert(Thread.isMainThread)
-      return _flutterView
-    }
-    set {
-      assert(Thread.isMainThread)
-      if _flutterView === newValue {
+      guard flutterView !== oldValue else {
         return
       }
-      _flutterView = newValue
-
       // Clear the platform views' last composited layers so that they are recomposited in the next
       // frame that includes them.
       // Otherwise views would keep clips computed against the previous Flutter view.
