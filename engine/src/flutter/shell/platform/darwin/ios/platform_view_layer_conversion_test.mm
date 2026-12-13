@@ -96,6 +96,39 @@ FLUTTER_ASSERT_ARC
   XCTAssertEqualObjects(layer.mutations, expected);
 }
 
+- (void)testClipCornerRadiiAreConvertedPerCorner {
+  // Each corner has a different radius, with a different width and height, so that a conversion
+  // that swapped two corners, or a width and a height, would change the result.
+  flutter::DlRoundingRadii radii = {
+      .top_left = flutter::DlSize(8, 2),
+      .top_right = flutter::DlSize(0, 0),
+      .bottom_left = flutter::DlSize(6, 3),
+      .bottom_right = flutter::DlSize(4, 5),
+  };
+  flutter::DlRect rect = flutter::DlRect::MakeLTRB(10, 10, 90, 90);
+  flutter::MutatorsStack stack;
+  stack.PushClipRRect(flutter::DlRoundRect::MakeRectRadii(rect, radii));
+  stack.PushClipRSE(flutter::DlRoundSuperellipse::MakeRectRadii(rect, radii));
+  flutter::EmbeddedViewParams params(flutter::DlMatrix(), flutter::DlSize(100, 100), stack);
+
+  FlutterPlatformViewLayer* layer =
+      flutter::GetPlatformViewLayerFromEmbeddedViewParams(1, params, 1);
+
+  FlutterPlatformViewCornerRadii expectedRadii = {
+      .topLeft = CGSizeMake(8, 2),
+      .topRight = CGSizeMake(0, 0),
+      .bottomRight = CGSizeMake(4, 5),
+      .bottomLeft = CGSizeMake(6, 3),
+  };
+  NSArray<FlutterPlatformViewMutationInfo*>* expected = @[
+    [FlutterPlatformViewMutationInfo mutationWithClipRoundedRect:CGRectMake(10, 10, 80, 80)
+                                                           radii:expectedRadii],
+    [FlutterPlatformViewMutationInfo mutationWithClipRoundedSuperellipse:CGRectMake(10, 10, 80, 80)
+                                                                   radii:expectedRadii],
+  ];
+  XCTAssertEqualObjects(layer.mutations, expected);
+}
+
 - (void)testClipPathIsConverted {
   flutter::MutatorsStack stack;
   stack.PushClipPath(flutter::DlPath::MakeRect(flutter::DlRect::MakeLTRB(10, 20, 60, 80)));

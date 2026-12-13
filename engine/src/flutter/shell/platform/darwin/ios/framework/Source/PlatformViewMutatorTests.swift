@@ -7,9 +7,13 @@ import UIKit
 
 @testable import InternalFlutterSwift
 
-/// A platform view that returns a plain view.
+/// A platform view whose `view` is the view it was created with.
 private final class FakePlatformView: NSObject, FlutterPlatformView {
-  private let embeddedView = UIView()
+  private let embeddedView: UIView
+
+  init(view: UIView = UIView()) {
+    embeddedView = view
+  }
 
   func view() -> UIView {
     embeddedView
@@ -27,7 +31,7 @@ private enum Mutation {
   }
 
   static func clipRoundedRect(_ rect: CGRect, radius: CGFloat) -> PlatformViewMutation {
-    .clipRoundedRect(rect, radii: cornerRadii(radius))
+    .clipRoundedRect(rect, radii: .uniform(radius))
   }
 
   static func clipPath(_ path: CGPath) -> PlatformViewMutation {
@@ -49,23 +53,17 @@ private enum Mutation {
   }
 
   static func backdropClipRoundedRect(_ rect: CGRect, radius: CGFloat) -> PlatformViewMutation {
-    .backdropClipRoundedRect(rect, radii: cornerRadii(radius))
+    .backdropClipRoundedRect(rect, radii: .uniform(radius))
   }
 
   static func backdropClipRoundedSuperellipse(_ rect: CGRect, radius: CGFloat)
     -> PlatformViewMutation
   {
-    .backdropClipRoundedSuperellipse(rect, radii: cornerRadii(radius))
+    .backdropClipRoundedSuperellipse(rect, radii: .uniform(radius))
   }
 
   static func backdropClipPath(_ path: CGPath) -> PlatformViewMutation {
     .backdropClipPath(path)
-  }
-
-  private static func cornerRadii(_ radius: CGFloat) -> FlutterPlatformViewCornerRadii {
-    let size = CGSize(width: radius, height: radius)
-    return FlutterPlatformViewCornerRadii(
-      topLeft: size, topRight: size, bottomRight: size, bottomLeft: size)
   }
 }
 
@@ -120,7 +118,7 @@ struct PlatformViewMutatorTests {
 
   /// The layer tree always starts the mutations with a scale by the device pixel ratio.
   private var screenScale: PlatformViewMutation {
-    Mutation.transform(.pointsToPixels(devicePixelRatio: devicePixelRatio))
+    .screenScale(devicePixelRatio: devicePixelRatio)
   }
 
   /// A rect that covers the whole platform view, in physical pixels.

@@ -15,7 +15,7 @@ private let fakeViewType = "fake"
 private final class FakePlatformView: NSObject, FlutterPlatformView {
   private let embeddedView: UIView
 
-  init(view: UIView) {
+  init(view: UIView = UIView()) {
     embeddedView = view
   }
 
