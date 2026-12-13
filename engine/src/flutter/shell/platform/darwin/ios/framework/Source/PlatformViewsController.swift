@@ -102,6 +102,7 @@ extension PlatformViewsController {
   /// Handler for platform view message channels.
   @objc(onMethodCall:result:)
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    assert(Thread.isMainThread)
     switch call.method {
     case "create":
       onCreate(call, result: result)
@@ -316,6 +317,7 @@ extension PlatformViewsController {
     withId factoryId: String,
     gestureRecognizersBlockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy
   ) {
+    assert(Thread.isMainThread)
     precondition(factories[factoryId] == nil)
     factories[factoryId] = factory
     gestureRecognizersBlockingPoliciesByType[factoryId] = gestureRecognizersBlockingPolicy
@@ -326,7 +328,8 @@ extension PlatformViewsController {
   /// Returns nil if there is no platform view with the provided ID.
   @objc(flutterTouchInterceptingViewForId:)
   func flutterTouchInterceptingView(forId viewId: Int64) -> TouchInterceptingView? {
-    platformViews[viewId]?.touchInterceptor
+    assert(Thread.isMainThread)
+    return platformViews[viewId]?.touchInterceptor
   }
 
   /// Returns the `FlutterPlatformView`'s `view` object associated with the view ID.
@@ -347,7 +350,8 @@ extension PlatformViewsController {
   /// Returns `firstResponderPlatformViewId`, or -1 if it's nil, for Objective-C.
   @objc(firstResponderPlatformViewId)
   func firstResponderPlatformViewIdForObjC() -> Int {
-    firstResponderPlatformViewId.map { Int($0) } ?? -1
+    assert(Thread.isMainThread)
+    return firstResponderPlatformViewId.map { Int($0) } ?? -1
   }
 
   /// Discards all platform view instances and removes their views from the Flutter view.
@@ -383,8 +387,8 @@ extension PlatformViewsController {
   ///
   /// Does nothing if there is no Flutter view.
   @objc func performResize(_ frameSize: CGSize) {
+    assert(Thread.isMainThread)
     Tracing.withTrace("PlatformViewsController::PerformResize") {
-      assert(Thread.isMainThread)
       (flutterView as? FlutterView)?.setIntrinsicContentSize(frameSize)
     }
   }
@@ -399,14 +403,13 @@ extension PlatformViewsController {
   /// so the next frame composites all of them.
   @objc(presentFrame:)
   func present(_ frame: PlatformViewFrame) {
+    assert(Thread.isMainThread)
     Tracing.withTrace("PlatformViewsController::PerformSubmit") {
       presentWithoutTracing(frame)
     }
   }
 
   private func presentWithoutTracing(_ frame: PlatformViewFrame) {
-    assert(Thread.isMainThread)
-
     let compositionOrder = frame.layers.map { $0.viewId }
 
     CATransaction.begin()
@@ -462,6 +465,7 @@ extension PlatformViewsController {
   /// It divides by `devicePixelRatio` to convert the layer from physical pixels to points.
   @objc(compositeLayer:devicePixelRatio:)
   func compositeLayer(_ layer: PlatformViewLayer, devicePixelRatio: CGFloat) {
+    assert(Thread.isMainThread)
     // The platform view may have been discarded by `reset` while this frame was in flight.
     guard let platformView = platformViews[layer.viewId] else {
       return
