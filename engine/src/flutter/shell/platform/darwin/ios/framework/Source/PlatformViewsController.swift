@@ -82,7 +82,7 @@ final class PlatformViewsController: NSObject {
   private var viewsToDispose: Set<Int64> = []
 
   /// The composition order of the previous frame.
-  private var previousCompositionOrderIds: [Int64] = []
+  @objc private(set) var previousCompositionOrder: [Int64] = []
 
   /// The views that display each overlay layer, keyed by the layer.
   ///
@@ -339,21 +339,17 @@ final class PlatformViewsController: NSObject {
     flutterTouchInterceptingView(forId: viewId)?.embeddedView
   }
 
-  /// Returns the platform view ID if the platform view (or any of its descendant views) is the
-  /// first responder.
+  /// The ID of the platform view whose view, or one of its descendants, is the first responder.
   ///
-  /// Returns -1 if no such platform view is found.
-  @objc func firstResponderPlatformViewId() -> Int {
-    for (viewId, info) in platformViews
-    where info.rootView.hasFirstResponderInViewHierarchySubtree {
-      return Int(viewId)
-    }
-    return -1
+  /// This is nil if there is no such platform view.
+  var firstResponderPlatformViewId: Int64? {
+    platformViews.first { $0.value.rootView.hasFirstResponderInViewHierarchySubtree }?.key
   }
 
-  /// The composition order from the previous frame.
-  @objc var previousCompositionOrder: [NSNumber] {
-    previousCompositionOrderIds.map { NSNumber(value: $0) }
+  /// Returns `firstResponderPlatformViewId`, or -1 if it's nil, for Objective-C.
+  @objc(firstResponderPlatformViewId)
+  func firstResponderPlatformViewIdForObjC() -> Int {
+    firstResponderPlatformViewId.map { Int($0) } ?? -1
   }
 
   /// Discards all platform view instances and removes their views from the Flutter view.
@@ -371,7 +367,7 @@ final class PlatformViewsController: NSObject {
     }
     platformViews.removeAll()
     lastCompositedLayers.removeAll()
-    previousCompositionOrderIds.removeAll()
+    previousCompositionOrder.removeAll()
 
     // Discard any pending disposals, since their views were removed above.
     // If we don't do this, `present(_:)` would incorrectly dispose a view created with the same ID
@@ -536,7 +532,7 @@ final class PlatformViewsController: NSObject {
       return
     }
 
-    previousCompositionOrderIds = compositionOrder
+    previousCompositionOrder = compositionOrder
     var desiredPlatformSubviews: [UIView] = []
     for platformViewId in compositionOrder {
       if let platformViewRoot = platformViews[platformViewId]?.rootView {
@@ -578,7 +574,7 @@ final class PlatformViewsController: NSObject {
     }
 
     // Remove unused platform views.
-    for viewId in previousCompositionOrderIds where !compositionOrder.contains(viewId) {
+    for viewId in previousCompositionOrder where !compositionOrder.contains(viewId) {
       platformViews[viewId]?.rootView.removeFromSuperview()
       // Clear the layer so that the view is composited in the next frame that includes it.
       lastCompositedLayers[viewId] = nil

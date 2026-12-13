@@ -297,7 +297,8 @@ struct PlatformViewsControllerTests {
     let textField = UITextField()
     let controller = makeController(view: textField)
     #expect(send("create", createArguments(id: 42), to: controller) == nil)
-    #expect(controller.firstResponderPlatformViewId() == -1)
+    #expect(controller.firstResponderPlatformViewId == nil)
+    #expect(controller.firstResponderPlatformViewIdForObjC() == -1)
 
     // A view must be in a window to become the first responder, so add the platform view's root
     // view to one.
@@ -311,6 +312,7 @@ struct PlatformViewsControllerTests {
     defer { textField.resignFirstResponder() }
     try #require(textField.isFirstResponder)
 
-    #expect(controller.firstResponderPlatformViewId() == 42)
+    #expect(controller.firstResponderPlatformViewId == 42)
+    #expect(controller.firstResponderPlatformViewIdForObjC() == 42)
   }
 }
