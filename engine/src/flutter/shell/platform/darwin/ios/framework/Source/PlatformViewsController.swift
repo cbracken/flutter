@@ -25,29 +25,6 @@ final class PlatformViewsController: NSObject {
     case fallbackToPluginDefault
   }
 
-  /// The views that display an overlay's layer.
-  ///
-  /// `view` hosts the layer as a sublayer, and is the size of the Flutter view. `clippingView` is
-  /// the superview of `view`, and clips it to the overlay's rect. Resizing the clipping view instead
-  /// of `view` keeps the size of the layer's surface unchanged between frames. Otherwise, an overlay
-  /// whose size changes every frame, as in an animation, would reallocate its textures every frame.
-  @MainActor
-  private final class OverlayViews {
-    let view: UIView
-    let clippingView: UIView
-
-    init(layer: CALayer) {
-      view = UIView(frame: .zero)
-      view.isUserInteractionEnabled = false
-      view.layer.addSublayer(layer)
-
-      clippingView = UIView(frame: .zero)
-      clippingView.isUserInteractionEnabled = false
-      clippingView.clipsToBounds = true
-      clippingView.addSubview(view)
-    }
-  }
-
   /// The flutter view controller.
   @objc weak var flutterViewController: (UIViewController & FlutterViewResponder)?
 
@@ -84,12 +61,8 @@ final class PlatformViewsController: NSObject {
   /// The composition order of the previous frame.
   @objc private(set) var previousCompositionOrder: [Int64] = []
 
-  /// The views that display each overlay layer, keyed by the layer.
-  ///
-  /// `updateOverlay(_:viewId:overlayId:devicePixelRatio:)` creates the views the first time a frame
-  /// includes the layer, and `removeUnusedOverlayViews(_:compositionOrder:)` removes them when a
-  /// frame reports the layer as unused.
-  private var overlayViews: [CALayer: OverlayViews] = [:]
+  /// The views that display the frames' overlay layers.
+  private let overlayViews = OverlayViews()
 
   private weak var _flutterView: UIView?
 
@@ -415,8 +388,8 @@ final class PlatformViewsController: NSObject {
       guard let overlay = frame.overlays[layer.viewId] else {
         continue
       }
-      updateOverlay(
-        overlay, viewId: layer.viewId, overlayId: overlayId,
+      overlayViews.update(
+        overlay, viewId: layer.viewId, overlayId: overlayId, flutterView: flutterView,
         devicePixelRatio: frame.devicePixelRatio)
       overlayId += 1
     }
@@ -443,7 +416,8 @@ final class PlatformViewsController: NSObject {
 
     // If a layer was allocated in the previous frame, but it's not used in the current frame,
     // then it can be removed from the scene.
-    removeUnusedOverlayViews(frame.unusedOverlayLayers, compositionOrder: compositionOrder)
+    overlayViews.remove(frame.unusedOverlayLayers)
+    removePlatformViewsNotIn(compositionOrder)
 
     // Organize the layers by their z indexes.
     bringOverlaysIntoView(frame.overlays, compositionOrder: compositionOrder)
@@ -467,62 +441,6 @@ final class PlatformViewsController: NSObject {
       layer, to: platformView, flutterView: flutterView, devicePixelRatio: devicePixelRatio)
   }
 
-  /// Sets the frames and accessibility identifiers of the views that display `overlay`, creating
-  /// them if this is the first frame that includes `overlay.layer`.
-  ///
-  /// `viewId` is the ID of the platform view above which the overlay is painted, and `overlayId` is
-  /// the index of the overlay within the overlays in the frame.
-  ///
-  /// This method divides by `devicePixelRatio` to convert the overlay's rect from physical pixels to
-  /// points.
-  private func updateOverlay(
-    _ overlay: PlatformViewOverlay, viewId: Int64, overlayId: Int64,
-    devicePixelRatio: CGFloat
-  ) {
-    let views: OverlayViews
-    if let existingViews = overlayViews[overlay.layer] {
-      views = existingViews
-    } else {
-      views = OverlayViews(layer: overlay.layer)
-      overlayViews[overlay.layer] = views
-    }
-
-    // Set the size of the clipping view, which clips the overlay view to `overlay.rect`.
-    views.clippingView.frame = overlay.rect.inPoints(devicePixelRatio: devicePixelRatio)
-
-    // Set a unique view identifier.
-    // This allows the clipping view to be identified in XCUITests.
-    views.clippingView.accessibilityIdentifier = "platform_view[\(viewId)].overlay[\(overlayId)]"
-
-    // Make the overlay view the size of the Flutter view, and line it up with the Flutter view.
-    if let flutterView {
-      views.view.frame = flutterView.convert(flutterView.bounds, to: views.clippingView)
-    } else {
-      views.view.frame = .zero
-    }
-
-    // Set a unique view identifier.
-    // This allows the overlay view to be identified in XCUITests.
-    views.view.accessibilityIdentifier = "platform_view[\(viewId)].overlay_view[\(overlayId)]"
-
-    // Make the overlay layer fill the overlay view, at the frame's scale. `IOSExternalViewEmbedder`
-    // reuses overlay layers across frames, so the device pixel ratio may have changed since the
-    // layer was created.
-    //
-    // The layer isn't the backing layer of a view, so Core Animation animates changes to it unless
-    // actions are disabled.
-    let layer = overlay.layer
-    let bounds = views.view.bounds
-    if layer.frame != bounds || layer.contentsScale != devicePixelRatio {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      layer.frame = bounds
-      layer.contentsScale = devicePixelRatio
-      layer.rasterizationScale = devicePixelRatio
-      CATransaction.commit()
-    }
-  }
-
   /// Appends the overlay views and platform views to the Flutter view, and sets their z order based
   /// on the composition order.
   private func bringOverlaysIntoView(
@@ -540,7 +458,7 @@ final class PlatformViewsController: NSObject {
       }
 
       if let overlay = overlays[platformViewId],
-        let overlayClippingView = overlayViews[overlay.layer]?.clippingView
+        let overlayClippingView = overlayViews.clippingView(for: overlay.layer)
       {
         desiredPlatformSubviews.append(overlayClippingView)
       }
@@ -563,17 +481,9 @@ final class PlatformViewsController: NSObject {
     }
   }
 
-  /// Removes the views of `unusedOverlayLayers`, and platform views that aren't needed in the
-  /// current frame.
-  private func removeUnusedOverlayViews(_ unusedOverlayLayers: [CALayer], compositionOrder: [Int64])
-  {
-    for layer in unusedOverlayLayers {
-      overlayViews[layer]?.clippingView.removeFromSuperview()
-      layer.removeFromSuperlayer()
-      overlayViews[layer] = nil
-    }
-
-    // Remove unused platform views.
+  /// Removes the platform views in the previous frame that aren't in `compositionOrder` from the
+  /// Flutter view.
+  private func removePlatformViewsNotIn(_ compositionOrder: [Int64]) {
     for viewId in previousCompositionOrder where !compositionOrder.contains(viewId) {
       platformViews[viewId]?.rootView.removeFromSuperview()
       // Clear the layer so that the view is composited in the next frame that includes it.

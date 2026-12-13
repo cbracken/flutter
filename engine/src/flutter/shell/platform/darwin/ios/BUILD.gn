@@ -82,6 +82,7 @@ source_set("InternalFlutterSwift") {
     "framework/Source/DisplayLinkManager.swift",
     "framework/Source/KeyboardInsetManager.swift",
     "framework/Source/LaunchEngine.swift",
+    "framework/Source/OverlayViews.swift",
     "framework/Source/PlatformViewFilter.swift",
     "framework/Source/PlatformViewFrame.swift",
     "framework/Source/PlatformViewInfo.swift",
