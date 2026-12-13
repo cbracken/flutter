@@ -230,6 +230,33 @@ struct PlatformViewsControllerTests {
     }
   }
 
+  /// Verifies that a create call reports an error, and creates no platform view, when the factory
+  /// returns nil, as some plugins do. A frame that includes the view adds nothing to the Flutter
+  /// view.
+  @Test func createWhenTheFactoryReturnsNilReportsAnError() {
+    let controller = makeController(factory: NilPlatformViewFactory())
+
+    let result = send("create", createArguments(id: 2), to: controller)
+
+    #expect((result as? FlutterError)?.code == "invalid_platform_view")
+    #expect(controller.flutterTouchInterceptingView(forId: 2) == nil)
+    let flutterView = UIView(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    controller.flutterView = flutterView
+    present([makeLayer(viewId: 2, offset: 100)], to: controller)
+    #expect(flutterView.subviews.isEmpty)
+  }
+
+  /// Verifies that a create call reports an error, and creates no platform view, when the platform
+  /// view's `view` returns nil, as some plugins do.
+  @Test func createWhenThePlatformViewReturnsANilViewReportsAnError() {
+    let controller = makeController(factory: NilViewPlatformViewFactory())
+
+    let result = send("create", createArguments(id: 2), to: controller)
+
+    #expect((result as? FlutterError)?.code == "invalid_platform_view")
+    #expect(controller.flutterTouchInterceptingView(forId: 2) == nil)
+  }
+
   @Test func createWithAnExistingIdReportsRecreatingView() {
     let controller = makeController()
     #expect(send("create", createArguments(id: 42), to: controller) == nil)

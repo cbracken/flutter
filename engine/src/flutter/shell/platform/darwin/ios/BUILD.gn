@@ -277,6 +277,24 @@ if (enable_ios_unittests) {
     ]
   }
 
+  # Objective-C fakes for the Swift tests, for behaviour that Swift can't
+  # implement.
+  source_set("platform_views_test_helpers") {
+    testonly = true
+    visibility = [ ":*" ]
+    configs += [ "//flutter/shell/platform/darwin/common:test_config" ]
+    cflags_objc = flutter_cflags_objc
+    include_dirs = [
+      "//flutter/shell/platform/darwin/common/framework/Headers",
+      "//flutter/shell/platform/darwin/ios/framework/Headers",
+    ]
+    sources = [
+      "framework/Source/FlutterNilPlatformViewFactories.h",
+      "framework/Source/FlutterNilPlatformViewFactories.m",
+    ]
+    deps = [ ":flutter_framework_source" ]
+  }
+
   source_set("ios_test_flutter_swift") {
     testonly = true
     visibility = [ ":*" ]
@@ -318,6 +336,7 @@ if (enable_ios_unittests) {
       ":flutter_engine_bindings",
       ":flutter_engine_bindings_test_helpers",
       ":flutter_framework_source",
+      ":platform_views_test_helpers",
       "//flutter/fml",
     ]
   }
