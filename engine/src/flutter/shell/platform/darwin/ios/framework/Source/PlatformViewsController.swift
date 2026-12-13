@@ -97,6 +97,25 @@ extension PlatformViewsController {
     case waitUntilTouchesEnded
     case doNotBlockGesture
     case fallbackToPluginDefault
+
+    /// Returns the policy that this argument selects.
+    ///
+    /// `pluginDefault` is the policy the factory was registered with, which
+    /// `fallbackToPluginDefault` selects.
+    func policy(
+      pluginDefault: FlutterPlatformViewGestureRecognizersBlockingPolicy?
+    ) -> FlutterPlatformViewGestureRecognizersBlockingPolicy {
+      switch self {
+      case .eager:
+        FlutterPlatformViewGestureRecognizersBlockingPolicyEager
+      case .waitUntilTouchesEnded:
+        FlutterPlatformViewGestureRecognizersBlockingPolicyWaitUntilTouchesEnded
+      case .doNotBlockGesture:
+        FlutterPlatformViewGestureRecognizersBlockingPolicyDoNotBlockGesture
+      case .fallbackToPluginDefault:
+        pluginDefault ?? FlutterPlatformViewGestureRecognizersBlockingPolicyEager
+      }
+    }
   }
 
   /// Handler for platform view message channels.
@@ -195,20 +214,10 @@ extension PlatformViewsController {
     // Set a unique view identifier, so the platform view can be identified in unit tests.
     platformView.accessibilityIdentifier = "platform_view[\(viewId)]"
 
-    let gestureBlockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy
-    switch (args["gestureBlockingPolicy"] as? String).flatMap(GestureBlockingPolicyArgument.init) {
-    case .doNotBlockGesture:
-      gestureBlockingPolicy = FlutterPlatformViewGestureRecognizersBlockingPolicyDoNotBlockGesture
-    case .eager:
-      gestureBlockingPolicy = FlutterPlatformViewGestureRecognizersBlockingPolicyEager
-    case .waitUntilTouchesEnded:
-      gestureBlockingPolicy =
-        FlutterPlatformViewGestureRecognizersBlockingPolicyWaitUntilTouchesEnded
-    case .fallbackToPluginDefault:
-      gestureBlockingPolicy =
-        gestureRecognizersBlockingPoliciesByType[viewType]
-        ?? FlutterPlatformViewGestureRecognizersBlockingPolicyEager
-    case nil:
+    guard
+      let gestureBlockingPolicyArgument = (args["gestureBlockingPolicy"] as? String).flatMap(
+        GestureBlockingPolicyArgument.init)
+    else {
       result(
         FlutterError(
           code: "unknown_gesture_blocking_policy",
@@ -216,6 +225,8 @@ extension PlatformViewsController {
           details: "view id: '\(viewId)'"))
       return
     }
+    let gestureBlockingPolicy = gestureBlockingPolicyArgument.policy(
+      pluginDefault: gestureRecognizersBlockingPoliciesByType[viewType])
 
     let touchInterceptor = TouchInterceptingView(
       embeddedView: platformView,
