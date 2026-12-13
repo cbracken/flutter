@@ -143,6 +143,23 @@ struct PlatformViewsControllerTests {
     #expect((result as? FlutterError)?.code == "unknown_view")
   }
 
+  /// Verifies that a create call without a numeric view ID reports an error rather than creating
+  /// a platform view with ID 0.
+  @Test func createWithAnInvalidIdReportsAnError() {
+    let controller = makeController()
+    let invalidIds: [Any?] = [nil, NSNull(), "2"]
+
+    for id in invalidIds {
+      var arguments = createArguments(id: 0)
+      arguments["id"] = id
+
+      let result = send("create", arguments, to: controller)
+
+      #expect((result as? FlutterError)?.code == "unknown_view", "id: \(String(describing: id))")
+      #expect(controller.platformView(forId: 0) == nil, "id: \(String(describing: id))")
+    }
+  }
+
   @Test func createWithoutAFlutterViewCreatesThePlatformView() {
     let controller = makeController()
 
@@ -270,6 +287,31 @@ struct PlatformViewsControllerTests {
     let controller = makeController()
 
     let result = send("dispose", 42, to: controller)
+
+    #expect((result as? FlutterError)?.code == "unknown_view")
+  }
+
+  /// Verifies that a dispose call without a numeric view ID reports an error rather than disposing
+  /// of the platform view with ID 0.
+  @Test func disposeWithAnInvalidIdReportsUnknownView() {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+
+    let result = send("dispose", "0", to: controller)
+
+    let error = (result as? FlutterError)
+    #expect(error?.code == "unknown_view")
+    #expect(error?.details as? String == "view id: '0'")
+  }
+
+  /// Verifies that a gesture call without a numeric view ID reports an error rather than changing
+  /// the gesture state of the platform view with ID 0.
+  @Test(arguments: ["acceptGesture", "rejectGesture"])
+  func gestureCallWithAnInvalidIdReportsUnknownView(method: String) {
+    let controller = makeController()
+    #expect(send("create", createArguments(id: 0), to: controller) == nil)
+
+    let result = send(method, ["id": NSNull()], to: controller)
 
     #expect((result as? FlutterError)?.code == "unknown_view")
   }

@@ -119,7 +119,14 @@ extension PlatformViewsController {
   private func onCreate(_ call: FlutterMethodCall, result: FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
 
-    let viewId = (args["id"] as? NSNumber)?.int64Value ?? 0
+    guard let viewId = Self.viewId(from: args["id"]) else {
+      result(
+        FlutterError(
+          code: "unknown_view",
+          message: "'id' argument must be a number to create a platform view.",
+          details: nil))
+      return
+    }
     // A missing argument arrives as nil and an explicit Dart null as NSNull, neither of which can be
     // converted to a view type.
     guard let viewType = args["viewType"] as? String else {
@@ -233,15 +240,26 @@ extension PlatformViewsController {
         code: "invalid_platform_view", message: message, details: "view id: '\(viewId)'"))
   }
 
-  private func onDispose(_ call: FlutterMethodCall, result: FlutterResult) {
-    let viewId = (call.arguments as? NSNumber)?.int64Value ?? 0
+  /// Returns `argument` as a platform view ID, or nil if it isn't a number.
+  ///
+  /// A missing argument arrives as nil and an explicit Dart null as NSNull, neither of which is an
+  /// ID.
+  private static func viewId(from argument: Any?) -> Int64? {
+    (argument as? NSNumber)?.int64Value
+  }
 
-    if platformViews[viewId] == nil {
+  /// Returns the `details` of an error about the platform view with ID `argument`.
+  private static func viewIdDetails(_ argument: Any?) -> String {
+    "view id: '\(argument.map { "\($0)" } ?? "nil")'"
+  }
+
+  private func onDispose(_ call: FlutterMethodCall, result: FlutterResult) {
+    guard let viewId = Self.viewId(from: call.arguments), platformViews[viewId] != nil else {
       result(
         FlutterError(
           code: "unknown_view",
           message: "trying to dispose an unknown",
-          details: "view id: '\(viewId)'"))
+          details: Self.viewIdDetails(call.arguments)))
       return
     }
     // Views are disposed of in the next `present(_:)`.
@@ -273,14 +291,13 @@ extension PlatformViewsController {
     forGestureCall call: FlutterMethodCall, result: FlutterResult
   ) -> PlatformViewInfo? {
     let args = call.arguments as? [String: Any] ?? [:]
-    let viewId = (args["id"] as? NSNumber)?.int64Value ?? 0
 
-    guard let info = platformViews[viewId] else {
+    guard let viewId = Self.viewId(from: args["id"]), let info = platformViews[viewId] else {
       result(
         FlutterError(
           code: "unknown_view",
           message: "trying to set gesture state for an unknown view",
-          details: "view id: '\(viewId)'"))
+          details: Self.viewIdDetails(args["id"])))
       return nil
     }
     return info
