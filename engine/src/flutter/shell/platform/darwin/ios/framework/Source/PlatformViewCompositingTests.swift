@@ -160,8 +160,8 @@ private enum ExpectedAlpha {
   case mostlyTransparent
 }
 
-/// Tests how `PlatformViewsController` composites a platform view's layer: its position, clips
-/// and opacity.
+/// Tests how `PlatformViewsController` composites a platform view's layer: its position, clips,
+/// opacity and backdrop filters.
 @MainActor
 struct PlatformViewCompositingTests {
 
@@ -457,5 +457,172 @@ struct PlatformViewCompositingTests {
 
     let maskView = try #require(fixture.clippingView(1)?.mask)
     #expect(maskView.layer is CAShapeLayer)
+  }
+
+  // MARK: - Backdrop filters
+
+  /// Returns a blur backdrop filter mutation over the 10×10 point square at the origin, with
+  /// `blurSigma`.
+  private func backdropFilter(blurSigma: Double = 5) -> PlatformViewMutation {
+    .backdropFilter(
+      rect: CGRect(x: 0, y: 0, width: 10, height: 10).inPixels(
+        devicePixelRatio: devicePixelRatio),
+      blurSigmaX: blurSigma, blurSigmaY: 2)
+  }
+
+  /// Returns the visual effect views that display the backdrop filters of platform view 2.
+  private func visualEffectViews(in fixture: CompositingFixture) -> [UIVisualEffectView] {
+    fixture.clippingView()?.subviews.compactMap { $0 as? UIVisualEffectView } ?? []
+  }
+
+  /// Checks that `visualEffectView` has `frame`, doesn't take touches, and blurs with
+  /// `blurRadius`.
+  private func expectVisualEffectView(
+    _ visualEffectView: UIVisualEffectView, frame: CGRect, blurRadius: Double,
+    sourceLocation: SourceLocation = #_sourceLocation
+  ) {
+    #expect(visualEffectView.frame == frame, sourceLocation: sourceLocation)
+    #expect(!visualEffectView.isUserInteractionEnabled, sourceLocation: sourceLocation)
+    let backdropView = visualEffectView.subviews.first {
+      NSStringFromClass(type(of: $0)).hasSuffix("BackdropView")
+    }
+    let filters = backdropView?.layer.filters?.compactMap { $0 as? NSObject } ?? []
+    #expect(filters.count == 1, sourceLocation: sourceLocation)
+    #expect(
+      filters.first?.value(forKey: "name") as? String == "gaussianBlur",
+      sourceLocation: sourceLocation)
+    let radius = (filters.first?.value(forKey: "inputRadius") as? NSNumber)?.doubleValue
+    #expect(
+      radius.map { abs($0 - blurRadius) < 0.01 } == true,
+      "blur radius \(String(describing: radius))",
+      sourceLocation: sourceLocation)
+  }
+
+  /// Verifies that a backdrop filter's visual effect view doesn't take touches meant for the
+  /// platform view. See https://github.com/flutter/flutter/issues/191203.
+  @Test func backdropFilterViewDoesNotTakeTouches() throws {
+    let fixture = CompositingFixture(flutterViewSize: CGSize(width: 10, height: 10))
+    fixture.composite(
+      size: CGSize(width: 10, height: 10), mutations: [screenScale, backdropFilter()])
+    try fixture.display()
+    try #require(visualEffectViews(in: fixture).count == 1)
+    let clippingView = try #require(fixture.clippingView())
+    let flutterViewController = FakeFlutterViewController()
+    fixture.controller.flutterViewController = flutterViewController
+
+    // The controller holds the view controller weakly.
+    withExtendedLifetime(flutterViewController) {
+      flutterViewController.acceptsPlatformViewTouches = false
+      #expect(clippingView.hitTest(CGPoint(x: 5, y: 5), with: nil) == nil)
+      flutterViewController.acceptsPlatformViewTouches = true
+      #expect(clippingView.hitTest(CGPoint(x: 5, y: 5), with: nil) === fixture.platformView())
+    }
+  }
+
+  /// Verifies that a backdrop filter's visual effect view only covers the part of the filter rect
+  /// inside the platform view.
+  @Test func backdropFilterCoversThePartOfItsRectInsideThePlatformView() throws {
+    let fixture = CompositingFixture(flutterViewSize: CGSize(width: 10, height: 10))
+    let filter = PlatformViewMutation.backdropFilter(
+      rect: CGRect(x: 0, y: 0, width: 8, height: 8).inPixels(
+        devicePixelRatio: devicePixelRatio),
+      blurSigmaX: 5, blurSigmaY: 2)
+    fixture.composite(size: CGSize(width: 5, height: 10), mutations: [screenScale, filter])
+    try fixture.display()
+
+    let views = visualEffectViews(in: fixture)
+    try #require(views.count == 1)
+    expectVisualEffectView(views[0], frame: CGRect(x: 0, y: 0, width: 5, height: 8), blurRadius: 5)
+  }
+
+  /// Verifies that each backdrop filter adds its own visual effect view, in order.
+  @Test func eachBackdropFilterAddsAVisualEffectView() throws {
+    let fixture = CompositingFixture(flutterViewSize: CGSize(width: 10, height: 10))
+    let filters = (0..<50).map { backdropFilter(blurSigma: Double($0)) }
+    fixture.composite(size: CGSize(width: 20, height: 20), mutations: [screenScale] + filters)
+    try fixture.display()
+
+    let views = visualEffectViews(in: fixture)
+    try #require(views.count == 50)
+    for (index, view) in views.enumerated() {
+      expectVisualEffectView(
+        view, frame: CGRect(x: 0, y: 0, width: 10, height: 10), blurRadius: Double(index))
+    }
+  }
+
+  /// Verifies that adding a backdrop filter keeps the existing visual effect views and adds a new
+  /// one.
+  @Test func addingABackdropFilterKeepsTheExistingVisualEffectViews() throws {
+    let fixture = CompositingFixture(flutterViewSize: CGSize(width: 10, height: 10))
+    let size = CGSize(width: 10, height: 10)
+    fixture.composite(size: size, mutations: [screenScale, backdropFilter()])
+    try fixture.display()
+    let originalViews = visualEffectViews(in: fixture)
+    try #require(originalViews.count == 1)
+
+    fixture.composite(size: size, mutations: [screenScale, backdropFilter(), backdropFilter()])
+
+    let views = visualEffectViews(in: fixture)
+    try #require(views.count == 2)
+    #expect(views[0] === originalViews[0])
+    for view in views {
+      expectVisualEffectView(view, frame: CGRect(x: 0, y: 0, width: 10, height: 10), blurRadius: 5)
+    }
+  }
+
+  /// Verifies that removing backdrop filters removes visual effect views from the end, and keeps
+  /// the others.
+  @Test func removingBackdropFiltersRemovesVisualEffectViews() throws {
+    let fixture = CompositingFixture(flutterViewSize: CGSize(width: 10, height: 10))
+    let size = CGSize(width: 10, height: 10)
+    fixture.composite(
+      size: size, mutations: [screenScale] + Array(repeating: backdropFilter(), count: 5))
+    try fixture.display()
+    let originalViews = visualEffectViews(in: fixture)
+    try #require(originalViews.count == 5)
+
+    fixture.composite(
+      size: size, mutations: [screenScale] + Array(repeating: backdropFilter(), count: 4))
+
+    let views = visualEffectViews(in: fixture)
+    try #require(views.count == 4)
+    for (view, originalView) in zip(views, originalViews) {
+      #expect(view === originalView)
+      expectVisualEffectView(view, frame: CGRect(x: 0, y: 0, width: 10, height: 10), blurRadius: 5)
+    }
+
+    fixture.composite(size: size, mutations: [screenScale])
+
+    #expect(visualEffectViews(in: fixture).isEmpty)
+  }
+
+  /// Verifies that changing backdrop filters updates the existing visual effect views in place,
+  /// wherever the changed filters are, from the original blur radii of 5 to `blurRadii`.
+  @Test(
+    arguments: [
+      [5, 5, 2, 5, 5],
+      [2, 5, 5, 5, 5],
+      [5, 5, 5, 5, 2],
+      [0, 1, 2, 3, 4],
+    ] as [[Double]])
+  func changingBackdropFiltersUpdatesTheVisualEffectViews(blurRadii: [Double]) throws {
+    let fixture = CompositingFixture(flutterViewSize: CGSize(width: 10, height: 10))
+    let size = CGSize(width: 10, height: 10)
+    fixture.composite(
+      size: size, mutations: [screenScale] + Array(repeating: backdropFilter(), count: 5))
+    try fixture.display()
+    let originalViews = visualEffectViews(in: fixture)
+    try #require(originalViews.count == 5)
+
+    fixture.composite(
+      size: size, mutations: [screenScale] + blurRadii.map { backdropFilter(blurSigma: $0) })
+
+    let views = visualEffectViews(in: fixture)
+    try #require(views.count == 5)
+    for (index, view) in views.enumerated() {
+      #expect(view === originalViews[index])
+      expectVisualEffectView(
+        view, frame: CGRect(x: 0, y: 0, width: 10, height: 10), blurRadius: blurRadii[index])
+    }
   }
 }
