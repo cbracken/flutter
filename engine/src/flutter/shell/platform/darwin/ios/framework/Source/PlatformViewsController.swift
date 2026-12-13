@@ -17,14 +17,6 @@ import UIKit
 @objc(FlutterPlatformViewsController)
 final class PlatformViewsController: NSObject {
 
-  /// The values of the `gestureBlockingPolicy` argument of the `create` method channel call.
-  private enum GestureBlockingPolicyArgument: String {
-    case eager
-    case waitUntilTouchesEnded
-    case doNotBlockGesture
-    case fallbackToPluginDefault
-  }
-
   /// The flutter view controller.
   @objc weak var flutterViewController: (UIViewController & FlutterViewResponder)?
 
@@ -93,7 +85,19 @@ final class PlatformViewsController: NSObject {
     }
   }
 
-  // MARK: - Method channel
+}
+
+// MARK: - Method channel
+
+extension PlatformViewsController {
+
+  /// The values of the `gestureBlockingPolicy` argument of the `create` method channel call.
+  private enum GestureBlockingPolicyArgument: String {
+    case eager
+    case waitUntilTouchesEnded
+    case doNotBlockGesture
+    case fallbackToPluginDefault
+  }
 
   /// Handler for platform view message channels.
   @objc(onMethodCall:result:)
@@ -282,7 +286,11 @@ final class PlatformViewsController: NSObject {
     return info
   }
 
-  // MARK: - Platform views
+}
+
+// MARK: - Platform views
+
+extension PlatformViewsController {
 
   /// Sets the factory used to construct embedded UI views.
   @objc(registerViewFactory:withId:gestureRecognizersBlockingPolicy:)
@@ -348,7 +356,11 @@ final class PlatformViewsController: NSObject {
     viewsToDispose.removeAll()
   }
 
-  // MARK: - Frames
+}
+
+// MARK: - Frames
+
+extension PlatformViewsController {
 
   /// Sets the intrinsic content size of the Flutter view to `frameSize`.
   ///
